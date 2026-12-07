@@ -1,9 +1,18 @@
 //go:generate go tool mockgen -source ${GOFILE} -destination mocks_test.go -package ${GOPACKAGE}_test
 package container
 
-import "context"
+import (
+	"context"
+	"net"
+)
 
 type (
+	grpcServer interface {
+		Serve(lis net.Listener) error
+		GracefulStop()
+		Stop()
+	}
+
 	dbPool interface {
 		Close()
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
@@ -12,6 +13,12 @@ import (
 	domainTrip "github.com/XrystikLK/template/internal/domain/trip"
 	"github.com/XrystikLK/template/internal/gateway/push"
 	api "github.com/XrystikLK/template/internal/generated"
+	grpcTransport "github.com/XrystikLK/template/internal/grpc"
+	grpcCreateHandler "github.com/XrystikLK/template/internal/grpc/trip/create"
+	grpcFinishHandler "github.com/XrystikLK/template/internal/grpc/trip/finish"
+	grpcGetHandler "github.com/XrystikLK/template/internal/grpc/trip/get"
+	grpcCreatePosHandler "github.com/XrystikLK/template/internal/grpc/trip/position/create"
+	grpcListPosHandler "github.com/XrystikLK/template/internal/grpc/trip/position/list"
 	httpTransport "github.com/XrystikLK/template/internal/http"
 	"github.com/XrystikLK/template/internal/http/domainerror"
 	"github.com/XrystikLK/template/internal/http/middleware"
@@ -34,6 +41,8 @@ import (
 
 type Container struct {
 	server          *http.Server
+	grpcServer      grpcServer
+	grpcAddr        string
 	pool            dbPool
 	telemetry       telemetryShutdown
 	logger          *slog.Logger
@@ -120,8 +129,19 @@ func New(ctx context.Context, cfg *config.Config) (*Container, error) {
 		IdleTimeout:       cfg.HTTPIdleTimeout,
 	}
 
+	grpcTripSvc := grpcTransport.NewTripService(
+		grpcCreateHandler.New(createUseCase),
+		grpcGetHandler.New(getUseCase),
+		grpcFinishHandler.New(finishUseCase),
+		grpcCreatePosHandler.New(createPositionUseCase),
+		grpcListPosHandler.New(listPositionsUseCase),
+	)
+	grpcSrv := grpcTransport.NewServer(grpcTripSvc, tel.Tracer, logger, tel.Metrics)
+
 	return &Container{
 		server:          httpServer,
+		grpcServer:      grpcSrv,
+		grpcAddr:        cfg.GRPCAddr,
 		pool:            pool,
 		telemetry:       tel,
 		logger:          logger,
@@ -135,13 +155,45 @@ func (c *Container) Start() error {
 	if c.positionsWorker != nil {
 		c.positionsWorker.Start(c.workerCtx)
 	}
-	return c.server.ListenAndServe()
+
+	if c.grpcServer == nil || c.grpcAddr == "" {
+		return c.server.ListenAndServe()
+	}
+
+	lis, err := net.Listen("tcp", c.grpcAddr)
+	if err != nil {
+		return err
+	}
+
+	errCh := make(chan error, 2)
+	go func() {
+		errCh <- c.grpcServer.Serve(lis)
+	}()
+	go func() {
+		errCh <- c.server.ListenAndServe()
+	}()
+
+	return <-errCh
 }
 
 func (c *Container) Shutdown(ctx context.Context) error {
 	serverErr := c.server.Shutdown(ctx)
 	if serverErr != nil {
 		_ = c.server.Close()
+	}
+
+	if c.grpcServer != nil {
+		grpcDone := make(chan struct{})
+		go func() {
+			c.grpcServer.GracefulStop()
+			close(grpcDone)
+		}()
+
+		select {
+		case <-grpcDone:
+		case <-ctx.Done():
+			c.grpcServer.Stop()
+		}
 	}
 
 	if c.positionsWorker != nil {

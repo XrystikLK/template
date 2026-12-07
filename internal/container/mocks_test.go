@@ -11,10 +11,73 @@ package container_test
 
 import (
 	context "context"
+	net "net"
 	reflect "reflect"
 
 	gomock "go.uber.org/mock/gomock"
 )
+
+// MockgrpcServer is a mock of grpcServer interface.
+type MockgrpcServer struct {
+	ctrl     *gomock.Controller
+	recorder *MockgrpcServerMockRecorder
+	isgomock struct{}
+}
+
+// MockgrpcServerMockRecorder is the mock recorder for MockgrpcServer.
+type MockgrpcServerMockRecorder struct {
+	mock *MockgrpcServer
+}
+
+// NewMockgrpcServer creates a new mock instance.
+func NewMockgrpcServer(ctrl *gomock.Controller) *MockgrpcServer {
+	mock := &MockgrpcServer{ctrl: ctrl}
+	mock.recorder = &MockgrpcServerMockRecorder{mock}
+	return mock
+}
+
+// EXPECT returns an object that allows the caller to indicate expected use.
+func (m *MockgrpcServer) EXPECT() *MockgrpcServerMockRecorder {
+	return m.recorder
+}
+
+// GracefulStop mocks base method.
+func (m *MockgrpcServer) GracefulStop() {
+	m.ctrl.T.Helper()
+	m.ctrl.Call(m, "GracefulStop")
+}
+
+// GracefulStop indicates an expected call of GracefulStop.
+func (mr *MockgrpcServerMockRecorder) GracefulStop() *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GracefulStop", reflect.TypeOf((*MockgrpcServer)(nil).GracefulStop))
+}
+
+// Serve mocks base method.
+func (m *MockgrpcServer) Serve(lis net.Listener) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Serve", lis)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// Serve indicates an expected call of Serve.
+func (mr *MockgrpcServerMockRecorder) Serve(lis any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Serve", reflect.TypeOf((*MockgrpcServer)(nil).Serve), lis)
+}
+
+// Stop mocks base method.
+func (m *MockgrpcServer) Stop() {
+	m.ctrl.T.Helper()
+	m.ctrl.Call(m, "Stop")
+}
+
+// Stop indicates an expected call of Stop.
+func (mr *MockgrpcServerMockRecorder) Stop() *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Stop", reflect.TypeOf((*MockgrpcServer)(nil).Stop))
+}
 
 // MockdbPool is a mock of dbPool interface.
 type MockdbPool struct {

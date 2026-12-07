@@ -4,6 +4,7 @@ import "net/http"
 
 func NewForTest(
 	server *http.Server,
+	grpcSrv grpcServer,
 	pool dbPool,
 	tel telemetryShutdown,
 	worker positionsService,
@@ -11,6 +12,7 @@ func NewForTest(
 ) *Container {
 	return &Container{
 		server:          server,
+		grpcServer:      grpcSrv,
 		pool:            pool,
 		telemetry:       tel,
 		positionsWorker: worker,
