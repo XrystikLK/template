@@ -29,6 +29,13 @@ func TestConfig_Load_Defaults(t *testing.T) {
 	t.Setenv("DATABASE_MAX_CONN_LIFETIME", "")
 	t.Setenv("SHUTDOWN_TIMEOUT", "")
 	t.Setenv("HTTP_READ_TIMEOUT", "")
+	t.Setenv("GRPC_ADDR", "")
+	t.Setenv("PUSH_GRPC_ADDR", "")
+	t.Setenv("BROKER_BROKERS", "")
+	t.Setenv("TRIP_EVENTS_TOPIC", "")
+	t.Setenv("TRIP_COMMANDS_TOPIC", "")
+	t.Setenv("TRIP_COMMANDS_DLQ_TOPIC", "")
+	t.Setenv("CONSUMER_GROUP", "")
 
 	cfg, err := config.Load()
 	require.NoError(t, err)
@@ -49,7 +56,14 @@ func TestConfig_Load_Defaults(t *testing.T) {
 	assert.Equal(t, 4, cfg.PositionWorkers)
 	assert.Equal(t, 100, cfg.PositionQueueSize)
 	assert.Equal(t, "http://localhost:8090", cfg.PushHTTPURL)
+	assert.Equal(t, "localhost:9090", cfg.PushGRPCAddr)
 	assert.Equal(t, 1*time.Second, cfg.PushRequestTimeout)
+	assert.Equal(t, ":9091", cfg.GRPCAddr)
+	assert.Empty(t, cfg.BrokerBrokers)
+	assert.Equal(t, "trip.events.v1", cfg.TripEventsTopic)
+	assert.Equal(t, "trip.commands.v1", cfg.TripCommandsTopic)
+	assert.Equal(t, "trip.commands.v1.dlq", cfg.TripCommandsDLQTopic)
+	assert.Equal(t, "trip-service", cfg.ConsumerGroup)
 }
 
 func TestConfig_Load_CustomValid(t *testing.T) {
@@ -63,6 +77,13 @@ func TestConfig_Load_CustomValid(t *testing.T) {
 	t.Setenv("DATABASE_MAX_CONN_LIFETIME", "1h")
 	t.Setenv("SHUTDOWN_TIMEOUT", "15s")
 	t.Setenv("HTTP_READ_TIMEOUT", "8s")
+	t.Setenv("GRPC_ADDR", ":9191")
+	t.Setenv("PUSH_GRPC_ADDR", "push:9090")
+	t.Setenv("BROKER_BROKERS", "broker1:9092, broker2:9092")
+	t.Setenv("TRIP_EVENTS_TOPIC", "custom.events")
+	t.Setenv("TRIP_COMMANDS_TOPIC", "custom.commands")
+	t.Setenv("TRIP_COMMANDS_DLQ_TOPIC", "custom.dlq")
+	t.Setenv("CONSUMER_GROUP", "custom-group")
 
 	cfg, err := config.Load()
 	require.NoError(t, err)
@@ -75,6 +96,13 @@ func TestConfig_Load_CustomValid(t *testing.T) {
 	assert.Equal(t, time.Hour, cfg.DatabaseMaxConnLifetime)
 	assert.Equal(t, 15*time.Second, cfg.ShutdownTimeout)
 	assert.Equal(t, 8*time.Second, cfg.HTTPReadTimeout)
+	assert.Equal(t, ":9191", cfg.GRPCAddr)
+	assert.Equal(t, "push:9090", cfg.PushGRPCAddr)
+	assert.Equal(t, []string{"broker1:9092", "broker2:9092"}, cfg.BrokerBrokers)
+	assert.Equal(t, "custom.events", cfg.TripEventsTopic)
+	assert.Equal(t, "custom.commands", cfg.TripCommandsTopic)
+	assert.Equal(t, "custom.dlq", cfg.TripCommandsDLQTopic)
+	assert.Equal(t, "custom-group", cfg.ConsumerGroup)
 }
 
 func TestConfig_Load_InvalidMaxConns(t *testing.T) {
