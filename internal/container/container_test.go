@@ -21,6 +21,7 @@ func TestContainer_Shutdown_RespectsContextDeadline(t *testing.T) {
 		ShutdownTimeout: 50 * time.Millisecond,
 		LogLevel:        "info",
 		PushHTTPURL:     "http://localhost:8090",
+		PushGRPCAddr:    "localhost:9090",
 	}
 
 	app, err := container.New(context.Background(), cfg)
@@ -51,7 +52,7 @@ func TestContainer_Shutdown_ClosesDependenciesAfterWorkersExit(t *testing.T) {
 	gomock.InOrder(
 		grpcSrv.EXPECT().GracefulStop(),
 		worker.EXPECT().Shutdown(gomock.Any()).Return(nil),
-		push.EXPECT().CloseIdleConnections(),
+		push.EXPECT().Close().Return(nil),
 		tel.EXPECT().Shutdown(gomock.Any()).Return(nil),
 		pool.EXPECT().Close(),
 	)

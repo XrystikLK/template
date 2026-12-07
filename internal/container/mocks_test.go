@@ -227,14 +227,16 @@ func (m *MockpushCloser) EXPECT() *MockpushCloserMockRecorder {
 	return m.recorder
 }
 
-// CloseIdleConnections mocks base method.
-func (m *MockpushCloser) CloseIdleConnections() {
+// Close mocks base method.
+func (m *MockpushCloser) Close() error {
 	m.ctrl.T.Helper()
-	m.ctrl.Call(m, "CloseIdleConnections")
+	ret := m.ctrl.Call(m, "Close")
+	ret0, _ := ret[0].(error)
+	return ret0
 }
 
-// CloseIdleConnections indicates an expected call of CloseIdleConnections.
-func (mr *MockpushCloserMockRecorder) CloseIdleConnections() *gomock.Call {
+// Close indicates an expected call of Close.
+func (mr *MockpushCloserMockRecorder) Close() *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CloseIdleConnections", reflect.TypeOf((*MockpushCloser)(nil).CloseIdleConnections))
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Close", reflect.TypeOf((*MockpushCloser)(nil).Close))
 }

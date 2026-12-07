@@ -65,7 +65,7 @@ func New(ctx context.Context, cfg *config.Config) (*Container, error) {
 		return nil, err
 	}
 
-	pushGateway, err := push.New(cfg.PushHTTPURL, cfg.PushRequestTimeout, tel.Tracer)
+	pushGateway, err := push.New(cfg.PushGRPCAddr, cfg.PushRequestTimeout, tel.Tracer, logger, tel.Metrics)
 	if err != nil {
 		pool.Close()
 		_ = tel.Shutdown(ctx)
@@ -203,7 +203,7 @@ func (c *Container) Shutdown(ctx context.Context) error {
 	}
 
 	if c.pushClient != nil {
-		c.pushClient.CloseIdleConnections()
+		_ = c.pushClient.Close()
 	}
 
 	if c.telemetry != nil {

@@ -27,6 +27,6 @@ type (
 	}
 
 	pushCloser interface {
-		CloseIdleConnections()
+		Close() error
 	}
 )
