@@ -9,6 +9,7 @@ MIGRATIONS_DIR = ./migrations
 
 generate:
 	go tool oapi-codegen -generate types,chi-server -package api -o internal/generated/api.gen.go contracts/openapi/trip-service.openapi.yaml
+	go tool buf generate
 	go generate ./...
 
 create:
@@ -33,4 +34,4 @@ test:
 	@go tool cover -func=coverage.out
 
 test-integration:
-	go test -race -tags=integration ./internal/repository/trip/...
+	go test -race -tags=integration ./internal/repository/trip/... ./internal/consumer/tripcommands/...

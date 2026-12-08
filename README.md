@@ -51,8 +51,15 @@ make run
 | `POSITION_STALE_AFTER` | `60s` | Порог отсутствия координат для отправки пуша |
 | `POSITION_WORKERS` | `4` | Количество воркеров в пуле |
 | `POSITION_QUEUE_SIZE` | `100` | Емкость очереди задач опроса |
-| `PUSH_HTTP_URL` | `http://localhost:8090` | URL сервиса отправки пуш-уведомлений |
-| `PUSH_REQUEST_TIMEOUT` | `1s` | Таймаут HTTP-запроса к Push Service |
+| `PUSH_HTTP_URL` | `http://localhost:8090` | URL сервиса отправки пуш-уведомлений (HTTP, устарел в ЛР-4) |
+| `PUSH_GRPC_ADDR` | `localhost:9090` | Адрес gRPC-сервера Push Service |
+| `PUSH_REQUEST_TIMEOUT` | `1s` | Таймаут запроса к Push Service |
+| `GRPC_ADDR` | `:9091` | Адрес и порт gRPC-сервера TripService |
+| `BROKER_BROKERS` | обязательная | Список брокеров Kafka/Redpanda через запятую |
+| `TRIP_EVENTS_TOPIC` | `trip.events.v1` | Топик публикации событий `TripCompletedEvent` |
+| `TRIP_COMMANDS_TOPIC` | `trip.commands.v1` | Топик входящих команд `CreateTripCommand` |
+| `TRIP_COMMANDS_DLQ_TOPIC` | `trip.commands.v1.dlq` | Топик DLQ для необработанных команд |
+| `CONSUMER_GROUP` | `trip-service` | Имя consumer-группы Kafka |
 
 ---
 
@@ -61,9 +68,9 @@ make run
 * `make run` — запуск сервиса локально.
 * `make migrate` — накат всех миграций БД.
 * `make migrate-down` — откат последней миграции.
-* `make generate` — генерация типов и серверных интерфейсов из OpenAPI контракта, генерация моков `mockgen`.
+* `make generate` — генерация типов и серверов из OpenAPI (`oapi-codegen`), protobuf/gRPC (`buf generate`) и моков (`mockgen`).
 * `make test` — запуск unit-тестов с расчетом покрытия `domain` и `usecase` (покрытие > 95%).
-* `make test-integration` — запуск интеграционных тестов с тегом `integration` на реальном PostgreSQL.
+* `make test-integration` — запуск интеграционных тестов с тегом `integration` на реальном PostgreSQL и Kafka/Redpanda.
 * `make lint` — запуск `golangci-lint` с правилами `depguard`.
 
 ---
@@ -218,4 +225,85 @@ RETURNING id, user_id, driver_id, start_latitude, start_longitude, end_latitude,
 3. В лог пишется предупреждение уровня `Warn` с идентификатором отброшенной поездки:
    `"positions queue is full, task dropped"`
 4. Сканер продолжает обход остальных поездок без задержек. На следующем тике сканера (через `POSITION_CHECK_INTERVAL`), если воркеры освободили очередь, поездка будет повторно отобрана и поставлена на опрос.
+
+---
+
+## gRPC, события Kafka и стриминг (Лабораторная работа 4)
+
+### Генерация контрактов
+
+Для воспроизводимой генерации без установки системного бинаря `protoc` используется `buf` через `go tool` (`buf.yaml`, `buf.gen.yaml`). Команда `make generate` генерирует:
+1. OpenAPI-типы и сервер (`oapi-codegen`).
+2. Protobuf и gRPC-код для `TripService` (`internal/generated/trip/v1`) и `PushService` (`internal/generated/push/v1`) через `go tool buf generate`.
+3. Моки интерфейсов через `go generate ./...` (`mockgen`).
+
+### Список gRPC-методов (`tripgo.trip.v1.TripService`)
+
+gRPC-сервер поднимается параллельно с HTTP на адресе `GRPC_ADDR` (`:9091`), использует те же usecase без дублирования бизнес-логики, включает `grpc_health_v1` и server reflection (для `grpcurl`), а также цепочку interceptor'ов `Tracing -> Logging -> Metrics -> Recover`.
+
+| Метод | Тип | Назначение |
+|---|---|---|
+| `CreateTrip` | Unary | Создание новой поездки |
+| `GetTrip` | Unary | Получение поездки по `trip_id` |
+| `FinishTrip` | Unary | Завершение поездки и публикация `TripCompletedEvent` |
+| `AddPosition` | Unary | Сохранение координаты и рассылка подписчикам |
+| `ListPositions` | Unary | Получение всех точек маршрута поездки |
+| `WatchTripPositions` | Server-streaming | Подписка на новые координаты активной поездки в реальном времени |
+
+### Маппинг ошибок (домен ↔ gRPC ↔ HTTP)
+
+Единая точка преобразования — `internal/grpc/domainerror.FromError`:
+
+| Доменная ошибка | gRPC-код | HTTP-код |
+|---|---|---|
+| `*domainTrip.ValidationError` | `INVALID_ARGUMENT` | `400` |
+| `ErrTripNotFound` | `NOT_FOUND` | `404` |
+| `ErrTripCompleted` | `FAILED_PRECONDITION` | `409` |
+| `ErrDriverBusy` | `ALREADY_EXISTS` | `409` |
+| Прочие внутренние ошибки | `INTERNAL` | `500` |
+
+### Перевод Push Service на gRPC
+
+HTTP-реализация в `internal/gateway/push` полностью заменена на gRPC-клиент поверх `pushv1.PushServiceClient`. Соединение `grpc.ClientConn` создаётся один раз при старте сервиса и закрывается при `Shutdown`. Интерфейс `pushGateway` в `internal/worker/positions` не менялся; коды `UNAVAILABLE`, `DEADLINE_EXCEEDED` и `RESOURCE_EXHAUSTED` различаются в логах и метрике `rpc.client.duration`.
+
+### Топики Kafka, ключи и заголовки
+
+| Топик | Направление | Ключ | Заголовки |
+|---|---|---|---|
+| `trip.events.v1` | Producer | `trip_id` | `event_type=trip.completed`, `event_id` (UUID = `event_id` в теле), `content-type=application/json`, W3C `traceparent` |
+| `trip.commands.v1` | Consumer (`trip-service`) | `driver_id` | `content-type=application/json`, опционально W3C `traceparent` |
+| `trip.commands.v1.dlq` | Producer (DLQ) | исходный ключ | исходные заголовки + `dlq.reason`, `dlq.error`, `dlq.original_topic`, `dlq.original_partition`, `dlq.original_offset`, `dlq.occurred_at`, W3C `traceparent` |
+
+Ключ `driver_id` в `trip.commands.v1` гарантирует, что команды по одному водителю попадают в одну партицию и обрабатываются последовательно; ключ `trip_id` в `trip.events.v1` сохраняет порядок событий одной поездки.
+
+### Схема обработки ошибок consumer'а и DLQ
+
+```
+trip.commands.v1 ──► per-partition worker (по порядку внутри партиции)
+                          │
+                          ├── 1. Извлечение W3C TraceContext из заголовков
+                          ├── 2. Парсинг и валидация JSON (лишние поля игнорируются)
+                          │        └── ошибка ──► publish в trip.commands.v1.dlq + Error лог + commit offset (result=dlq)
+                          ├── 3. Транзакция БД: проверка/вставка command_id в processed_commands + создание поездки
+                          │        ├── command_id уже был ──► пропуск + commit offset (result=duplicate)
+                          │        ├── ErrDriverBusy / ошибка БД ──► publish в trip.commands.v1.dlq + Error лог + commit offset (result=dlq)
+                          │        └── успех ──► commit offset (result=ok)
+```
+
+Оффсет коммитится вручную (`kgo.DisableAutoCommit()`) строго после успешной обработки или успешной записи в DLQ.
+
+### Где может потеряться событие
+
+При завершении поездки (`FinishTrip`) сначала фиксируется транзакция в PostgreSQL (`UPDATE trips ...`), и только после коммита вызывается `Producer.PublishTripCompleted` в Kafka. Ошибка публикации логируется и учитывается в `tripgo.events.published{result="error"}`, но не откатывает транзакцию и не ломает ответ `200`/`OK` клиенту.
+
+**Окно потери события (dual-write):**
+1. Брокер Kafka недоступен или вернул ошибку в момент публикации — поездка уже `completed` в БД, а событие не попало в `trip.events.v1`.
+2. Процесс сервиса аварийно завершился (`SIGKILL`/OOM/отказ ноды) сразу после коммита в PostgreSQL, но до завершения `ProduceSync` в Kafka.
+
+Полностью эта проблема решается паттерном Transactional Outbox в лабораторной работе 5.
+
+### Сквозная трассировка (W3C TraceContext) и стриминг `WatchTripPositions`
+
+* **Сквозная трассировка:** используется стандартный `propagation.TraceContext` (`traceparent`/`tracestate`) — в gRPC через metadata (`UnaryTracing`/`StreamTracing` и клиент Push Service), в Kafka через заголовки сообщений (`RecordHeaderCarrier`). Producer создаёт спан `publish` (`messaging.destination.name`), consumer извлекает контекст из заголовков и продолжает тот же `trace_id` (`publish → consume → БД`).
+* **`WatchTripPositions`:** in-memory `internal/stream/positions.Hub` поддерживает множество подписчиков на один `trip_id`. У каждого подписчика выделен ограниченный буфер: при переполнении буфера медленный клиент отключается без блокировки остальных и без утечек памяти. При `FinishTrip`, разрыве соединения клиентом или остановке сервиса потоки закрываются без утечек горутин (`goleak`).
 

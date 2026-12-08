@@ -4,14 +4,23 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
 
 	"github.com/XrystikLK/template/internal/config"
+	"github.com/XrystikLK/template/internal/consumer/tripcommands"
 	domainTrip "github.com/XrystikLK/template/internal/domain/trip"
 	"github.com/XrystikLK/template/internal/gateway/push"
 	api "github.com/XrystikLK/template/internal/generated"
+	grpcTransport "github.com/XrystikLK/template/internal/grpc"
+	grpcCreateHandler "github.com/XrystikLK/template/internal/grpc/trip/create"
+	grpcFinishHandler "github.com/XrystikLK/template/internal/grpc/trip/finish"
+	grpcGetHandler "github.com/XrystikLK/template/internal/grpc/trip/get"
+	grpcCreatePosHandler "github.com/XrystikLK/template/internal/grpc/trip/position/create"
+	grpcListPosHandler "github.com/XrystikLK/template/internal/grpc/trip/position/list"
+	grpcWatchPosHandler "github.com/XrystikLK/template/internal/grpc/trip/position/watch"
 	httpTransport "github.com/XrystikLK/template/internal/http"
 	"github.com/XrystikLK/template/internal/http/domainerror"
 	"github.com/XrystikLK/template/internal/http/middleware"
@@ -20,10 +29,13 @@ import (
 	getHandler "github.com/XrystikLK/template/internal/http/trip/get"
 	createPositionHandler "github.com/XrystikLK/template/internal/http/trip/position/create"
 	listPositionsHandler "github.com/XrystikLK/template/internal/http/trip/position/list"
+	"github.com/XrystikLK/template/internal/infra/kafka"
 	"github.com/XrystikLK/template/internal/infra/postgres"
 	"github.com/XrystikLK/template/internal/infra/postgres/transaction"
 	"github.com/XrystikLK/template/internal/infra/telemetry"
 	repoTrip "github.com/XrystikLK/template/internal/repository/trip"
+	streamPositions "github.com/XrystikLK/template/internal/stream/positions"
+	cmdCreateUC "github.com/XrystikLK/template/internal/usecase/trip/command/create"
 	createUC "github.com/XrystikLK/template/internal/usecase/trip/create"
 	finishUC "github.com/XrystikLK/template/internal/usecase/trip/finish"
 	getUC "github.com/XrystikLK/template/internal/usecase/trip/get"
@@ -33,13 +45,18 @@ import (
 )
 
 type Container struct {
-	server          *http.Server
-	pool            dbPool
-	telemetry       telemetryShutdown
-	logger          *slog.Logger
-	positionsWorker positionsService
-	workerCtx       context.Context
-	pushClient      pushCloser
+	server           *http.Server
+	grpcServer       grpcServer
+	grpcAddr         string
+	pool             dbPool
+	telemetry        telemetryShutdown
+	logger           *slog.Logger
+	positionsWorker  positionsService
+	commandsConsumer commandsConsumer
+	kafkaProducer    kafkaProducerCloser
+	positionHub      positionHubCloser
+	workerCtx        context.Context
+	pushClient       pushCloser
 }
 
 func New(ctx context.Context, cfg *config.Config) (*Container, error) {
@@ -56,7 +73,7 @@ func New(ctx context.Context, cfg *config.Config) (*Container, error) {
 		return nil, err
 	}
 
-	pushGateway, err := push.New(cfg.PushHTTPURL, cfg.PushRequestTimeout, tel.Tracer)
+	pushGateway, err := push.New(cfg.PushGRPCAddr, cfg.PushRequestTimeout, tel.Tracer, tel.Metrics)
 	if err != nil {
 		pool.Close()
 		_ = tel.Shutdown(ctx)
@@ -81,10 +98,42 @@ func New(ctx context.Context, cfg *config.Config) (*Container, error) {
 		tel.Metrics,
 	)
 
+	var (
+		kafkaProd *kafka.Producer
+		consumer  *tripcommands.Consumer
+	)
+	if len(cfg.BrokerBrokers) > 0 {
+		kafkaProd, err = kafka.NewProducer(cfg.BrokerBrokers, cfg.TripEventsTopic, cfg.TripCommandsDLQTopic, tel.Tracer, tel.Metrics)
+		if err != nil {
+			_ = pushGateway.Close()
+			pool.Close()
+			_ = tel.Shutdown(ctx)
+			return nil, err
+		}
+
+		cmdCreateUseCase := cmdCreateUC.New(tripRepo, txManager, logger, tel.Metrics)
+		processor := tripcommands.NewProcessor(cmdCreateUseCase, kafkaProd, tel.Tracer, logger, tel.Metrics)
+		consumer, err = tripcommands.NewConsumer(cfg.BrokerBrokers, cfg.ConsumerGroup, cfg.TripCommandsTopic, processor, logger, tel.Metrics)
+		if err != nil {
+			kafkaProd.Close()
+			_ = pushGateway.Close()
+			pool.Close()
+			_ = tel.Shutdown(ctx)
+			return nil, err
+		}
+	}
+
+	positionHub := streamPositions.NewHub(32)
+
 	createUseCase := createUC.New(tripRepo, txManager, logger, tel.Metrics)
 	getUseCase := getUC.New(tripRepo)
-	finishUseCase := finishUC.New(tripRepo, txManager, logger, tel.Metrics)
-	createPositionUseCase := createPositionUC.New(tripRepo, txManager, tel.Metrics, positionsWorker)
+	var finishUseCase *finishUC.UseCase
+	if kafkaProd != nil {
+		finishUseCase = finishUC.New(tripRepo, txManager, logger, tel.Metrics, kafkaProd, positionHub)
+	} else {
+		finishUseCase = finishUC.New(tripRepo, txManager, logger, tel.Metrics, nil, positionHub)
+	}
+	createPositionUseCase := createPositionUC.New(tripRepo, txManager, tel.Metrics, positionsWorker, positionHub)
 	listPositionsUseCase := listPositionsUC.New(tripRepo)
 
 	createH := createHandler.New(createUseCase)
@@ -120,14 +169,40 @@ func New(ctx context.Context, cfg *config.Config) (*Container, error) {
 		IdleTimeout:       cfg.HTTPIdleTimeout,
 	}
 
+	grpcTripSvc := grpcTransport.NewTripService(
+		grpcCreateHandler.New(createUseCase),
+		grpcGetHandler.New(getUseCase),
+		grpcFinishHandler.New(finishUseCase),
+		grpcCreatePosHandler.New(createPositionUseCase),
+		grpcListPosHandler.New(listPositionsUseCase),
+		grpcWatchPosHandler.New(getUseCase, positionHub),
+	)
+	grpcSrv := grpcTransport.NewServer(grpcTripSvc, tel.Tracer, logger, tel.Metrics)
+
+	var (
+		consumerIface commandsConsumer
+		producerIface kafkaProducerCloser
+	)
+	if consumer != nil {
+		consumerIface = consumer
+	}
+	if kafkaProd != nil {
+		producerIface = kafkaProd
+	}
+
 	return &Container{
-		server:          httpServer,
-		pool:            pool,
-		telemetry:       tel,
-		logger:          logger,
-		positionsWorker: positionsWorker,
-		workerCtx:       context.WithoutCancel(ctx),
-		pushClient:      pushGateway,
+		server:           httpServer,
+		grpcServer:       grpcSrv,
+		grpcAddr:         cfg.GRPCAddr,
+		pool:             pool,
+		telemetry:        tel,
+		logger:           logger,
+		positionsWorker:  positionsWorker,
+		commandsConsumer: consumerIface,
+		kafkaProducer:    producerIface,
+		positionHub:      positionHub,
+		workerCtx:        context.WithoutCancel(ctx),
+		pushClient:       pushGateway,
 	}, nil
 }
 
@@ -135,7 +210,28 @@ func (c *Container) Start() error {
 	if c.positionsWorker != nil {
 		c.positionsWorker.Start(c.workerCtx)
 	}
-	return c.server.ListenAndServe()
+	if c.commandsConsumer != nil {
+		c.commandsConsumer.Start(c.workerCtx)
+	}
+
+	if c.grpcServer == nil || c.grpcAddr == "" {
+		return c.server.ListenAndServe()
+	}
+
+	lis, err := net.Listen("tcp", c.grpcAddr)
+	if err != nil {
+		return err
+	}
+
+	errCh := make(chan error, 2)
+	go func() {
+		errCh <- c.grpcServer.Serve(lis)
+	}()
+	go func() {
+		errCh <- c.server.ListenAndServe()
+	}()
+
+	return <-errCh
 }
 
 func (c *Container) Shutdown(ctx context.Context) error {
@@ -144,14 +240,48 @@ func (c *Container) Shutdown(ctx context.Context) error {
 		_ = c.server.Close()
 	}
 
-	if c.positionsWorker != nil {
-		if workerErr := c.positionsWorker.Shutdown(ctx); workerErr != nil {
-			return errors.Join(serverErr, workerErr)
+	if c.positionHub != nil {
+		c.positionHub.Close()
+	}
+
+	if c.grpcServer != nil {
+		grpcDone := make(chan struct{})
+		go func() {
+			c.grpcServer.GracefulStop()
+			close(grpcDone)
+		}()
+
+		select {
+		case <-grpcDone:
+		case <-ctx.Done():
+			c.grpcServer.Stop()
+			<-grpcDone
 		}
 	}
 
+	var bgErr error
+	if c.positionsWorker != nil {
+		if workerErr := c.positionsWorker.Shutdown(ctx); workerErr != nil {
+			bgErr = errors.Join(bgErr, workerErr)
+		}
+	}
+
+	if c.commandsConsumer != nil {
+		if consumerErr := c.commandsConsumer.Shutdown(ctx); consumerErr != nil {
+			bgErr = errors.Join(bgErr, consumerErr)
+		}
+	}
+
+	if bgErr != nil {
+		return errors.Join(serverErr, bgErr)
+	}
+
 	if c.pushClient != nil {
-		c.pushClient.CloseIdleConnections()
+		_ = c.pushClient.Close()
+	}
+
+	if c.kafkaProducer != nil {
+		c.kafkaProducer.Close()
 	}
 
 	if c.telemetry != nil {
@@ -179,6 +309,10 @@ func (c *Container) Shutdown(ctx context.Context) error {
 
 func (c *Container) Addr() string {
 	return c.server.Addr
+}
+
+func (c *Container) GRPCAddr() string {
+	return c.grpcAddr
 }
 
 func (c *Container) Logger() *slog.Logger {

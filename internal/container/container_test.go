@@ -21,6 +21,7 @@ func TestContainer_Shutdown_RespectsContextDeadline(t *testing.T) {
 		ShutdownTimeout: 50 * time.Millisecond,
 		LogLevel:        "info",
 		PushHTTPURL:     "http://localhost:8090",
+		PushGRPCAddr:    "localhost:9090",
 	}
 
 	app, err := container.New(context.Background(), cfg)
@@ -46,15 +47,17 @@ func TestContainer_Shutdown_ClosesDependenciesAfterWorkersExit(t *testing.T) {
 	tel := NewMocktelemetryShutdown(ctrl)
 	worker := NewMockpositionsService(ctrl)
 	push := NewMockpushCloser(ctrl)
+	grpcSrv := NewMockgrpcServer(ctrl)
 
 	gomock.InOrder(
+		grpcSrv.EXPECT().GracefulStop(),
 		worker.EXPECT().Shutdown(gomock.Any()).Return(nil),
-		push.EXPECT().CloseIdleConnections(),
+		push.EXPECT().Close().Return(nil),
 		tel.EXPECT().Shutdown(gomock.Any()).Return(nil),
 		pool.EXPECT().Close(),
 	)
 
-	app := container.NewForTest(&http.Server{ReadHeaderTimeout: time.Second}, pool, tel, worker, push)
+	app := container.NewForTest(&http.Server{ReadHeaderTimeout: time.Second}, grpcSrv, pool, tel, worker, push)
 
 	err := app.Shutdown(context.Background())
 	require.NoError(t, err)
@@ -68,14 +71,41 @@ func TestContainer_Shutdown_SkipsDependenciesWhenWorkersTimeOut(t *testing.T) {
 	tel := NewMocktelemetryShutdown(ctrl)
 	worker := NewMockpositionsService(ctrl)
 	push := NewMockpushCloser(ctrl)
+	grpcSrv := NewMockgrpcServer(ctrl)
 
-	worker.EXPECT().Shutdown(gomock.Any()).Return(context.DeadlineExceeded)
+	gomock.InOrder(
+		grpcSrv.EXPECT().GracefulStop(),
+		worker.EXPECT().Shutdown(gomock.Any()).Return(context.DeadlineExceeded),
+	)
 
-	app := container.NewForTest(&http.Server{ReadHeaderTimeout: time.Second}, pool, tel, worker, push)
+	app := container.NewForTest(&http.Server{ReadHeaderTimeout: time.Second}, grpcSrv, pool, tel, worker, push)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
 
 	err := app.Shutdown(ctx)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+}
+
+func TestContainer_Shutdown_StopsConsumerEvenWhenPositionsWorkerFails(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	pool := NewMockdbPool(ctrl)
+	tel := NewMocktelemetryShutdown(ctrl)
+	worker := NewMockpositionsService(ctrl)
+	consumer := NewMockcommandsConsumer(ctrl)
+	push := NewMockpushCloser(ctrl)
+	grpcSrv := NewMockgrpcServer(ctrl)
+
+	gomock.InOrder(
+		grpcSrv.EXPECT().GracefulStop(),
+		worker.EXPECT().Shutdown(gomock.Any()).Return(context.DeadlineExceeded),
+		consumer.EXPECT().Shutdown(gomock.Any()).Return(nil),
+	)
+
+	app := container.NewForTestWithConsumer(&http.Server{ReadHeaderTimeout: time.Second}, grpcSrv, pool, tel, worker, consumer, push)
+
+	err := app.Shutdown(context.Background())
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 }

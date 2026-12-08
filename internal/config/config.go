@@ -40,7 +40,15 @@ type Config struct {
 	PositionScanBatchSize int
 	PositionQueueSize     int
 	PushHTTPURL           string
+	PushGRPCAddr          string
 	PushRequestTimeout    time.Duration
+
+	GRPCAddr             string
+	BrokerBrokers        []string
+	TripEventsTopic      string
+	TripCommandsTopic    string
+	TripCommandsDLQTopic string
+	ConsumerGroup        string
 }
 
 func Load() (*Config, error) {
@@ -51,10 +59,7 @@ func Load() (*Config, error) {
 		return nil, fmt.Errorf("переменная DATABASE_URL обязательна, но не задана")
 	}
 
-	httpAddr := os.Getenv("HTTP_ADDR")
-	if httpAddr == "" {
-		httpAddr = ":8080"
-	}
+	httpAddr := envOrDefault("HTTP_ADDR", ":8080")
 
 	readTimeout, err := parseDurationEnv("HTTP_READ_TIMEOUT", "5s")
 	if err != nil {
@@ -81,10 +86,7 @@ func Load() (*Config, error) {
 		return nil, err
 	}
 
-	logLevelStr := os.Getenv("LOG_LEVEL")
-	if logLevelStr == "" {
-		logLevelStr = "info"
-	}
+	logLevelStr := envOrDefault("LOG_LEVEL", "info")
 	parsedLevel, err := parseLogLevel(logLevelStr)
 	if err != nil {
 		return nil, err
@@ -119,23 +121,13 @@ func Load() (*Config, error) {
 		return nil, err
 	}
 
-	otelService := os.Getenv("OTEL_SERVICE_NAME")
-	if otelService == "" {
-		otelService = "trip-service"
-	}
-
-	protocol := os.Getenv("OTEL_EXPORTER_OTLP_PROTOCOL")
-	if protocol == "" {
-		protocol = "http/protobuf"
-	}
+	otelService := envOrDefault("OTEL_SERVICE_NAME", "trip-service")
+	protocol := envOrDefault("OTEL_EXPORTER_OTLP_PROTOCOL", "http/protobuf")
 	if protocol != "http/protobuf" {
 		return nil, fmt.Errorf("неподдерживаемый OTEL_EXPORTER_OTLP_PROTOCOL: %q (поддерживается http/protobuf)", protocol)
 	}
 
-	sampler := os.Getenv("OTEL_TRACES_SAMPLER")
-	if sampler == "" {
-		sampler = "parentbased_always_on"
-	}
+	sampler := envOrDefault("OTEL_TRACES_SAMPLER", "parentbased_always_on")
 	switch strings.ToLower(sampler) {
 	case "always_on", "always_off", "parentbased_always_on", "parentbased_always_off":
 	default:
@@ -167,15 +159,23 @@ func Load() (*Config, error) {
 		return nil, err
 	}
 
-	pushURL := os.Getenv("PUSH_HTTP_URL")
-	if strings.TrimSpace(pushURL) == "" {
-		pushURL = "http://localhost:8090"
-	}
+	pushURL := envOrDefault("PUSH_HTTP_URL", "http://localhost:8090")
+	pushGRPCAddr := envOrDefault("PUSH_GRPC_ADDR", "localhost:9090")
 
 	pushTimeout, err := parseDurationEnv("PUSH_REQUEST_TIMEOUT", "1s")
 	if err != nil {
 		return nil, err
 	}
+
+	grpcAddr := envOrDefault("GRPC_ADDR", ":9091")
+	brokers := parseCSVEnv("BROKER_BROKERS")
+	if len(brokers) == 0 {
+		return nil, fmt.Errorf("переменная BROKER_BROKERS обязательна, но не задана")
+	}
+	tripEventsTopic := envOrDefault("TRIP_EVENTS_TOPIC", "trip.events.v1")
+	tripCommandsTopic := envOrDefault("TRIP_COMMANDS_TOPIC", "trip.commands.v1")
+	tripCommandsDLQTopic := envOrDefault("TRIP_COMMANDS_DLQ_TOPIC", "trip.commands.v1.dlq")
+	consumerGroup := envOrDefault("CONSUMER_GROUP", "trip-service")
 
 	return &Config{
 		HTTPAddr:                 httpAddr,
@@ -203,8 +203,39 @@ func Load() (*Config, error) {
 		PositionScanBatchSize:    int(batchSize),
 		PositionQueueSize:        int(queueSize),
 		PushHTTPURL:              pushURL,
+		PushGRPCAddr:             pushGRPCAddr,
 		PushRequestTimeout:       pushTimeout,
+		GRPCAddr:                 grpcAddr,
+		BrokerBrokers:            brokers,
+		TripEventsTopic:          tripEventsTopic,
+		TripCommandsTopic:        tripCommandsTopic,
+		TripCommandsDLQTopic:     tripCommandsDLQTopic,
+		ConsumerGroup:            consumerGroup,
 	}, nil
+}
+
+func envOrDefault(key, defaultVal string) string {
+	val := strings.TrimSpace(os.Getenv(key))
+	if val == "" {
+		return defaultVal
+	}
+	return val
+}
+
+func parseCSVEnv(key string) []string {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return nil
+	}
+	parts := strings.Split(raw, ",")
+	res := make([]string, 0, len(parts))
+	for _, p := range parts {
+		trimmed := strings.TrimSpace(p)
+		if trimmed != "" {
+			res = append(res, trimmed)
+		}
+	}
+	return res
 }
 
 func parseDurationEnv(key, defaultVal string) (time.Duration, error) {
