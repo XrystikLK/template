@@ -2,10 +2,13 @@ package container_test
 
 import (
 	"context"
+	"net/http"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.uber.org/mock/gomock"
 
 	"github.com/XrystikLK/template/internal/config"
 	"github.com/XrystikLK/template/internal/container"
@@ -17,6 +20,7 @@ func TestContainer_Shutdown_RespectsContextDeadline(t *testing.T) {
 		HTTPReadTimeout: time.Second,
 		ShutdownTimeout: 50 * time.Millisecond,
 		LogLevel:        "info",
+		PushHTTPURL:     "http://localhost:8090",
 	}
 
 	app, err := container.New(context.Background(), cfg)
@@ -32,4 +36,46 @@ func TestContainer_Shutdown_RespectsContextDeadline(t *testing.T) {
 	duration := time.Since(start)
 
 	assert.Less(t, duration, 200*time.Millisecond)
+}
+
+func TestContainer_Shutdown_ClosesDependenciesAfterWorkersExit(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	pool := NewMockdbPool(ctrl)
+	tel := NewMocktelemetryShutdown(ctrl)
+	worker := NewMockpositionsService(ctrl)
+	push := NewMockpushCloser(ctrl)
+
+	gomock.InOrder(
+		worker.EXPECT().Shutdown(gomock.Any()).Return(nil),
+		push.EXPECT().CloseIdleConnections(),
+		tel.EXPECT().Shutdown(gomock.Any()).Return(nil),
+		pool.EXPECT().Close(),
+	)
+
+	app := container.NewForTest(&http.Server{ReadHeaderTimeout: time.Second}, pool, tel, worker, push)
+
+	err := app.Shutdown(context.Background())
+	require.NoError(t, err)
+}
+
+func TestContainer_Shutdown_SkipsDependenciesWhenWorkersTimeOut(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	pool := NewMockdbPool(ctrl)
+	tel := NewMocktelemetryShutdown(ctrl)
+	worker := NewMockpositionsService(ctrl)
+	push := NewMockpushCloser(ctrl)
+
+	worker.EXPECT().Shutdown(gomock.Any()).Return(context.DeadlineExceeded)
+
+	app := container.NewForTest(&http.Server{ReadHeaderTimeout: time.Second}, pool, tel, worker, push)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+
+	err := app.Shutdown(ctx)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
 }

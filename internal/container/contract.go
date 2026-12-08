@@ -1,0 +1,23 @@
+//go:generate go tool mockgen -source ${GOFILE} -destination mocks_test.go -package ${GOPACKAGE}_test
+package container
+
+import "context"
+
+type (
+	dbPool interface {
+		Close()
+	}
+
+	telemetryShutdown interface {
+		Shutdown(ctx context.Context) error
+	}
+
+	positionsService interface {
+		Start(ctx context.Context)
+		Shutdown(ctx context.Context) error
+	}
+
+	pushCloser interface {
+		CloseIdleConnections()
+	}
+)
