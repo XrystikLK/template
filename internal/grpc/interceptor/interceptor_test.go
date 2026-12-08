@@ -88,3 +88,39 @@ func TestUnaryLoggingAndMetrics(t *testing.T) {
 	})
 	require.True(t, errors.Is(err, expectedErr))
 }
+
+func TestUnaryInterceptorChainRecordsTelemetryOnPanic(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	tp := sdktrace.NewTracerProvider()
+	defer func() { _ = tp.Shutdown(context.Background()) }()
+	tracer := tp.Tracer("test")
+
+	log := NewMocklogger(ctrl)
+	m := NewMockmetrics(ctrl)
+
+	log.EXPECT().ErrorContext(gomock.Any(), "panic recovered in gRPC unary handler", gomock.Any()).Do(func(ctx context.Context, _ string, _ ...any) {
+		require.True(t, trace.SpanFromContext(ctx).SpanContext().IsValid())
+	})
+	m.EXPECT().RecordRPCServerDuration(gomock.Any(), gomock.Any(), testGetTripMethod, codes.Internal.String()).Times(1)
+	log.EXPECT().InfoContext(gomock.Any(), "gRPC request completed", gomock.Any()).Times(1)
+
+	info := &grpc.UnaryServerInfo{FullMethod: testGetTripMethod}
+	recIC := interceptor.UnaryRecover(log)
+	metIC := interceptor.UnaryMetrics(m)
+	logIC := interceptor.UnaryLogging(log)
+	trcIC := interceptor.UnaryTracing(tracer)
+
+	_, err := trcIC(context.Background(), nil, info, func(ctx context.Context, req any) (any, error) {
+		return logIC(ctx, req, info, func(ctx context.Context, req any) (any, error) {
+			return metIC(ctx, req, info, func(ctx context.Context, req any) (any, error) {
+				return recIC(ctx, req, info, func(context.Context, any) (any, error) {
+					panic("handler boom")
+				})
+			})
+		})
+	})
+
+	require.Equal(t, codes.Internal, status.Code(err))
+}

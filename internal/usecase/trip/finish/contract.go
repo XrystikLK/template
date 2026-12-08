@@ -33,4 +33,8 @@ type (
 	eventPublisher interface {
 		PublishTripCompleted(ctx context.Context, trip *model.Trip) error
 	}
+
+	streamCloser interface {
+		CloseTrip(tripID uuid.UUID)
+	}
 )

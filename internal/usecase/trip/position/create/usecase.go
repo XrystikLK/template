@@ -21,14 +21,16 @@ type UseCase struct {
 	txManager            txManager
 	metrics              metrics
 	cancellationNotifier cancellationNotifier
+	broadcaster          positionBroadcaster
 }
 
-func New(repo positionRepository, txManager txManager, metrics metrics, cancellationNotifier cancellationNotifier) *UseCase {
+func New(repo positionRepository, txManager txManager, metrics metrics, cancellationNotifier cancellationNotifier, broadcaster positionBroadcaster) *UseCase {
 	return &UseCase{
 		repo:                 repo,
 		txManager:            txManager,
 		metrics:              metrics,
 		cancellationNotifier: cancellationNotifier,
+		broadcaster:          broadcaster,
 	}
 }
 
@@ -70,6 +72,9 @@ func (uc *UseCase) Execute(ctx context.Context, cmd Command) (*model.Position, e
 	}
 	if uc.cancellationNotifier != nil {
 		uc.cancellationNotifier.Cancel(cmd.TripID)
+	}
+	if uc.broadcaster != nil && saved != nil {
+		uc.broadcaster.Publish(*saved)
 	}
 
 	return saved, nil

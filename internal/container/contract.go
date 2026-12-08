@@ -38,4 +38,8 @@ type (
 		Start(ctx context.Context)
 		Shutdown(ctx context.Context) error
 	}
+
+	positionHubCloser interface {
+		Close()
+	}
 )

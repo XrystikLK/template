@@ -12,15 +12,10 @@ import (
 )
 
 const (
-	lagPollInterval    = 10 * time.Second
-	commitTimeout      = 5 * time.Second
-	partitionQueueSize = 64
+	lagPollInterval     = 10 * time.Second
+	commitTimeout       = 5 * time.Second
+	maxPartitionWorkers = 8
 )
-
-type partitionWorker struct {
-	ch   chan *kgo.Record
-	done chan struct{}
-}
 
 type Consumer struct {
 	client    *kgo.Client
@@ -30,12 +25,10 @@ type Consumer struct {
 	logger    logger
 	metrics   metrics
 
-	startOnce sync.Once
-	cancel    context.CancelFunc
-	done      chan struct{}
-
-	mu      sync.Mutex
-	workers map[string]*partitionWorker
+	startOnce  sync.Once
+	cancelPoll context.CancelFunc
+	cancelWork context.CancelFunc
+	done       chan struct{}
 }
 
 func NewConsumer(
@@ -50,35 +43,33 @@ func NewConsumer(
 		return nil, errors.New("kafka brokers list cannot be empty")
 	}
 
-	c := &Consumer{
-		group:     group,
-		processor: processor,
-		logger:    log,
-		metrics:   m,
-		workers:   make(map[string]*partitionWorker),
-	}
-
 	client, err := kgo.NewClient(
 		kgo.SeedBrokers(brokers...),
 		kgo.ConsumerGroup(group),
 		kgo.ConsumeTopics(topic),
 		kgo.DisableAutoCommit(),
-		kgo.OnPartitionsRevoked(c.onPartitionsRevoked),
-		kgo.OnPartitionsLost(c.onPartitionsRevoked),
+		kgo.BlockRebalanceOnPoll(),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create kafka consumer client: %w", err)
 	}
 
-	c.client = client
-	c.admin = kadm.NewClient(client)
-	return c, nil
+	return &Consumer{
+		client:    client,
+		admin:     kadm.NewClient(client),
+		group:     group,
+		processor: processor,
+		logger:    log,
+		metrics:   m,
+	}, nil
 }
 
 func (c *Consumer) Start(ctx context.Context) {
 	c.startOnce.Do(func() {
-		runCtx, cancel := context.WithCancel(ctx)
-		c.cancel = cancel
+		pollCtx, cancelPoll := context.WithCancel(ctx)
+		workCtx, cancelWork := context.WithCancel(context.WithoutCancel(ctx))
+		c.cancelPoll = cancelPoll
+		c.cancelWork = cancelWork
 		c.done = make(chan struct{})
 
 		go func() {
@@ -87,11 +78,10 @@ func (c *Consumer) Start(ctx context.Context) {
 			bgWG.Add(1)
 			go func() {
 				defer bgWG.Done()
-				c.reportLagLoop(runCtx)
+				c.reportLagLoop(pollCtx)
 			}()
 
-			c.pollLoop(runCtx)
-			c.stopAllWorkers()
+			c.pollLoop(pollCtx, workCtx)
 			bgWG.Wait()
 		}()
 	})
@@ -99,14 +89,19 @@ func (c *Consumer) Start(ctx context.Context) {
 
 func (c *Consumer) Shutdown(ctx context.Context) error {
 	c.startOnce.Do(func() {})
-	if c.cancel != nil {
-		c.cancel()
+	if c.cancelWork != nil {
+		defer c.cancelWork()
+	}
+	if c.cancelPoll != nil {
+		c.cancelPoll()
 	}
 	if c.done != nil {
 		select {
 		case <-c.done:
 		case <-ctx.Done():
-			c.client.Close()
+			if c.cancelWork != nil {
+				c.cancelWork()
+			}
 			return ctx.Err()
 		}
 	}
@@ -114,10 +109,12 @@ func (c *Consumer) Shutdown(ctx context.Context) error {
 	return nil
 }
 
-func (c *Consumer) pollLoop(ctx context.Context) {
-	for ctx.Err() == nil {
-		fetches := c.client.PollFetches(ctx)
-		if fetches.IsClientClosed() || ctx.Err() != nil {
+func (c *Consumer) pollLoop(pollCtx, workCtx context.Context) {
+	sem := make(chan struct{}, maxPartitionWorkers)
+	for pollCtx.Err() == nil {
+		fetches := c.client.PollFetches(pollCtx)
+		if fetches.IsClientClosed() || pollCtx.Err() != nil {
+			c.client.AllowRebalance()
 			return
 		}
 		fetches.EachError(func(topic string, partition int32, err error) {
@@ -125,7 +122,7 @@ func (c *Consumer) pollLoop(ctx context.Context) {
 				return
 			}
 			if c.logger != nil {
-				c.logger.ErrorContext(ctx, "kafka fetch error",
+				c.logger.ErrorContext(pollCtx, "kafka fetch error",
 					"topic", topic,
 					"partition", partition,
 					"error", err.Error(),
@@ -133,90 +130,47 @@ func (c *Consumer) pollLoop(ctx context.Context) {
 			}
 		})
 
+		var wg sync.WaitGroup
 		fetches.EachPartition(func(p kgo.FetchTopicPartition) {
-			w := c.getOrStartWorker(partitionKey(p.Topic, p.Partition))
-			for _, rec := range p.Records {
-				select {
-				case w.ch <- rec:
-				case <-ctx.Done():
-					return
-				}
+			if len(p.Records) == 0 {
+				return
 			}
+			records := p.Records
+			wg.Add(1)
+			sem <- struct{}{}
+			go func() {
+				defer wg.Done()
+				defer func() { <-sem }()
+				c.processPartition(workCtx, records)
+			}()
 		})
+		wg.Wait()
+		c.client.AllowRebalance()
 	}
 }
 
-func partitionKey(topic string, partition int32) string {
-	return fmt.Sprintf("%s:%d", topic, partition)
-}
-
-func (c *Consumer) getOrStartWorker(tp string) *partitionWorker {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if w, ok := c.workers[tp]; ok {
-		return w
-	}
-	w := &partitionWorker{
-		ch:   make(chan *kgo.Record, partitionQueueSize),
-		done: make(chan struct{}),
-	}
-	c.workers[tp] = w
-	go c.runPartitionWorker(w)
-	return w
-}
-
-func (c *Consumer) runPartitionWorker(w *partitionWorker) {
-	defer close(w.done)
-	for rec := range w.ch {
-		procCtx := context.Background()
-		if err := c.processor.Process(procCtx, rec); err != nil {
-			continue
+func (c *Consumer) processPartition(ctx context.Context, records []*kgo.Record) {
+	for _, rec := range records {
+		if ctx.Err() != nil {
+			return
 		}
-		commitCtx, cancel := context.WithTimeout(procCtx, commitTimeout)
-		if err := c.client.CommitRecords(commitCtx, rec); err != nil && c.logger != nil {
-			c.logger.ErrorContext(commitCtx, "failed to commit kafka offset",
-				"topic", rec.Topic,
-				"partition", rec.Partition,
-				"offset", rec.Offset,
-				"error", err.Error(),
-			)
+		if err := c.processor.Process(ctx, rec); err != nil {
+			return
 		}
+		commitCtx, cancel := context.WithTimeout(ctx, commitTimeout)
+		err := c.client.CommitRecords(commitCtx, rec)
 		cancel()
-	}
-}
-
-func (c *Consumer) onPartitionsRevoked(_ context.Context, _ *kgo.Client, revoked map[string][]int32) {
-	var toWait []*partitionWorker
-	c.mu.Lock()
-	for topic, partitions := range revoked {
-		for _, part := range partitions {
-			tp := partitionKey(topic, part)
-			if w, ok := c.workers[tp]; ok {
-				close(w.ch)
-				delete(c.workers, tp)
-				toWait = append(toWait, w)
+		if err != nil {
+			if c.logger != nil {
+				c.logger.ErrorContext(ctx, "failed to commit kafka offset",
+					"topic", rec.Topic,
+					"partition", rec.Partition,
+					"offset", rec.Offset,
+					"error", err.Error(),
+				)
 			}
+			return
 		}
-	}
-	c.mu.Unlock()
-
-	for _, w := range toWait {
-		<-w.done
-	}
-}
-
-func (c *Consumer) stopAllWorkers() {
-	c.mu.Lock()
-	toWait := make([]*partitionWorker, 0, len(c.workers))
-	for tp, w := range c.workers {
-		close(w.ch)
-		delete(c.workers, tp)
-		toWait = append(toWait, w)
-	}
-	c.mu.Unlock()
-
-	for _, w := range toWait {
-		<-w.done
 	}
 }
 

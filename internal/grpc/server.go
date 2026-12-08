@@ -16,6 +16,7 @@ import (
 	getHandler "github.com/XrystikLK/template/internal/grpc/trip/get"
 	addPosHandler "github.com/XrystikLK/template/internal/grpc/trip/position/create"
 	listPosHandler "github.com/XrystikLK/template/internal/grpc/trip/position/list"
+	watchPosHandler "github.com/XrystikLK/template/internal/grpc/trip/position/watch"
 )
 
 type logger interface {
@@ -29,11 +30,12 @@ type metrics interface {
 
 type TripService struct {
 	tripv1.UnimplementedTripServiceServer
-	create  *createHandler.Handler
-	get     *getHandler.Handler
-	finish  *finishHandler.Handler
-	addPos  *addPosHandler.Handler
-	listPos *listPosHandler.Handler
+	create   *createHandler.Handler
+	get      *getHandler.Handler
+	finish   *finishHandler.Handler
+	addPos   *addPosHandler.Handler
+	listPos  *listPosHandler.Handler
+	watchPos *watchPosHandler.Handler
 }
 
 func NewTripService(
@@ -42,13 +44,15 @@ func NewTripService(
 	finish *finishHandler.Handler,
 	addPos *addPosHandler.Handler,
 	listPos *listPosHandler.Handler,
+	watchPos *watchPosHandler.Handler,
 ) *TripService {
 	return &TripService{
-		create:  create,
-		get:     get,
-		finish:  finish,
-		addPos:  addPos,
-		listPos: listPos,
+		create:   create,
+		get:      get,
+		finish:   finish,
+		addPos:   addPos,
+		listPos:  listPos,
+		watchPos: watchPos,
 	}
 }
 
@@ -72,19 +76,23 @@ func (s *TripService) ListPositions(ctx context.Context, req *tripv1.ListPositio
 	return s.listPos.Handle(ctx, req)
 }
 
+func (s *TripService) WatchTripPositions(req *tripv1.WatchTripPositionsRequest, stream tripv1.TripService_WatchTripPositionsServer) error {
+	return s.watchPos.Handle(req, stream)
+}
+
 func NewServer(svc tripv1.TripServiceServer, tracer trace.Tracer, log logger, m metrics) *grpc.Server {
 	srv := grpc.NewServer(
 		grpc.ChainUnaryInterceptor(
-			interceptor.UnaryRecover(log),
 			interceptor.UnaryTracing(tracer),
 			interceptor.UnaryLogging(log),
 			interceptor.UnaryMetrics(m),
+			interceptor.UnaryRecover(log),
 		),
 		grpc.ChainStreamInterceptor(
-			interceptor.StreamRecover(log),
 			interceptor.StreamTracing(tracer),
 			interceptor.StreamLogging(log),
 			interceptor.StreamMetrics(m),
+			interceptor.StreamRecover(log),
 		),
 	)
 

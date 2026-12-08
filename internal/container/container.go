@@ -20,6 +20,7 @@ import (
 	grpcGetHandler "github.com/XrystikLK/template/internal/grpc/trip/get"
 	grpcCreatePosHandler "github.com/XrystikLK/template/internal/grpc/trip/position/create"
 	grpcListPosHandler "github.com/XrystikLK/template/internal/grpc/trip/position/list"
+	grpcWatchPosHandler "github.com/XrystikLK/template/internal/grpc/trip/position/watch"
 	httpTransport "github.com/XrystikLK/template/internal/http"
 	"github.com/XrystikLK/template/internal/http/domainerror"
 	"github.com/XrystikLK/template/internal/http/middleware"
@@ -33,6 +34,7 @@ import (
 	"github.com/XrystikLK/template/internal/infra/postgres/transaction"
 	"github.com/XrystikLK/template/internal/infra/telemetry"
 	repoTrip "github.com/XrystikLK/template/internal/repository/trip"
+	streamPositions "github.com/XrystikLK/template/internal/stream/positions"
 	cmdCreateUC "github.com/XrystikLK/template/internal/usecase/trip/command/create"
 	createUC "github.com/XrystikLK/template/internal/usecase/trip/create"
 	finishUC "github.com/XrystikLK/template/internal/usecase/trip/finish"
@@ -52,6 +54,7 @@ type Container struct {
 	positionsWorker  positionsService
 	commandsConsumer commandsConsumer
 	kafkaProducer    kafkaProducerCloser
+	positionHub      positionHubCloser
 	workerCtx        context.Context
 	pushClient       pushCloser
 }
@@ -120,15 +123,17 @@ func New(ctx context.Context, cfg *config.Config) (*Container, error) {
 		}
 	}
 
+	positionHub := streamPositions.NewHub(32)
+
 	createUseCase := createUC.New(tripRepo, txManager, logger, tel.Metrics)
 	getUseCase := getUC.New(tripRepo)
 	var finishUseCase *finishUC.UseCase
 	if kafkaProd != nil {
-		finishUseCase = finishUC.New(tripRepo, txManager, logger, tel.Metrics, kafkaProd)
+		finishUseCase = finishUC.New(tripRepo, txManager, logger, tel.Metrics, kafkaProd, positionHub)
 	} else {
-		finishUseCase = finishUC.New(tripRepo, txManager, logger, tel.Metrics, nil)
+		finishUseCase = finishUC.New(tripRepo, txManager, logger, tel.Metrics, nil, positionHub)
 	}
-	createPositionUseCase := createPositionUC.New(tripRepo, txManager, tel.Metrics, positionsWorker)
+	createPositionUseCase := createPositionUC.New(tripRepo, txManager, tel.Metrics, positionsWorker, positionHub)
 	listPositionsUseCase := listPositionsUC.New(tripRepo)
 
 	createH := createHandler.New(createUseCase)
@@ -170,6 +175,7 @@ func New(ctx context.Context, cfg *config.Config) (*Container, error) {
 		grpcFinishHandler.New(finishUseCase),
 		grpcCreatePosHandler.New(createPositionUseCase),
 		grpcListPosHandler.New(listPositionsUseCase),
+		grpcWatchPosHandler.New(getUseCase, positionHub),
 	)
 	grpcSrv := grpcTransport.NewServer(grpcTripSvc, tel.Tracer, logger, tel.Metrics)
 
@@ -194,6 +200,7 @@ func New(ctx context.Context, cfg *config.Config) (*Container, error) {
 		positionsWorker:  positionsWorker,
 		commandsConsumer: consumerIface,
 		kafkaProducer:    producerIface,
+		positionHub:      positionHub,
 		workerCtx:        context.WithoutCancel(ctx),
 		pushClient:       pushGateway,
 	}, nil
@@ -233,6 +240,10 @@ func (c *Container) Shutdown(ctx context.Context) error {
 		_ = c.server.Close()
 	}
 
+	if c.positionHub != nil {
+		c.positionHub.Close()
+	}
+
 	if c.grpcServer != nil {
 		grpcDone := make(chan struct{})
 		go func() {
@@ -244,6 +255,7 @@ func (c *Container) Shutdown(ctx context.Context) error {
 		case <-grpcDone:
 		case <-ctx.Done():
 			c.grpcServer.Stop()
+			<-grpcDone
 		}
 	}
 

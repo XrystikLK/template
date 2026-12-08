@@ -326,3 +326,39 @@ func (mr *MockcommandsConsumerMockRecorder) Start(ctx any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Start", reflect.TypeOf((*MockcommandsConsumer)(nil).Start), ctx)
 }
+
+// MockpositionHubCloser is a mock of positionHubCloser interface.
+type MockpositionHubCloser struct {
+	ctrl     *gomock.Controller
+	recorder *MockpositionHubCloserMockRecorder
+	isgomock struct{}
+}
+
+// MockpositionHubCloserMockRecorder is the mock recorder for MockpositionHubCloser.
+type MockpositionHubCloserMockRecorder struct {
+	mock *MockpositionHubCloser
+}
+
+// NewMockpositionHubCloser creates a new mock instance.
+func NewMockpositionHubCloser(ctrl *gomock.Controller) *MockpositionHubCloser {
+	mock := &MockpositionHubCloser{ctrl: ctrl}
+	mock.recorder = &MockpositionHubCloserMockRecorder{mock}
+	return mock
+}
+
+// EXPECT returns an object that allows the caller to indicate expected use.
+func (m *MockpositionHubCloser) EXPECT() *MockpositionHubCloserMockRecorder {
+	return m.recorder
+}
+
+// Close mocks base method.
+func (m *MockpositionHubCloser) Close() {
+	m.ctrl.T.Helper()
+	m.ctrl.Call(m, "Close")
+}
+
+// Close indicates an expected call of Close.
+func (mr *MockpositionHubCloserMockRecorder) Close() *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Close", reflect.TypeOf((*MockpositionHubCloser)(nil).Close))
+}

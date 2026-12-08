@@ -42,6 +42,7 @@ func TestFinishTripUseCase(t *testing.T) {
 		logger := NewMocklogger(ctrl)
 		metrics := NewMockmetrics(ctrl)
 		publisher := NewMockeventPublisher(ctrl)
+		closer := NewMockstreamCloser(ctrl)
 
 		expectedFinished := &model.Trip{
 			ID:         tripID,
@@ -83,11 +84,15 @@ func TestFinishTripUseCase(t *testing.T) {
 			IncTripsCompleted(gomock.Any()).
 			Times(1)
 
+		closer.EXPECT().
+			CloseTrip(tripID).
+			Times(1)
+
 		publisher.EXPECT().
 			PublishTripCompleted(gomock.Any(), expectedFinished).
 			Return(nil)
 
-		uc := finish.New(repo, tx, logger, metrics, publisher)
+		uc := finish.New(repo, tx, logger, metrics, publisher, closer)
 		res, err := uc.Execute(context.Background(), tripID)
 		if err != nil {
 			t.Fatalf("expected nil error, got: %v", err)
@@ -118,7 +123,7 @@ func TestFinishTripUseCase(t *testing.T) {
 		publisher.EXPECT().PublishTripCompleted(gomock.Any(), expectedFinished).Return(errors.New("broker down"))
 		logger.EXPECT().ErrorContext(gomock.Any(), "failed to publish trip completed event", gomock.Any()).Times(1)
 
-		uc := finish.New(repo, tx, logger, nil, publisher)
+		uc := finish.New(repo, tx, logger, nil, publisher, nil)
 		res, err := uc.Execute(context.Background(), tripID)
 		if err != nil {
 			t.Fatalf("expected nil error on publish failure, got: %v", err)
@@ -149,7 +154,7 @@ func TestFinishTripUseCase(t *testing.T) {
 			GetByID(gomock.Any(), tripID).
 			Return(&completedTrip, nil)
 
-		uc := finish.New(repo, tx, nil, nil, nil)
+		uc := finish.New(repo, tx, nil, nil, nil, nil)
 		_, err := uc.Execute(context.Background(), tripID)
 
 		if !errors.Is(err, domainTrip.ErrTripCompleted) {
@@ -174,7 +179,7 @@ func TestFinishTripUseCase(t *testing.T) {
 			GetByID(gomock.Any(), tripID).
 			Return(nil, domainTrip.ErrTripNotFound)
 
-		uc := finish.New(repo, tx, nil, nil, nil)
+		uc := finish.New(repo, tx, nil, nil, nil, nil)
 		_, err := uc.Execute(context.Background(), tripID)
 
 		if !errors.Is(err, domainTrip.ErrTripNotFound) {
@@ -204,7 +209,7 @@ func TestFinishTripUseCase(t *testing.T) {
 			Finish(gomock.Any(), tripID, gomock.Any()).
 			Return(nil, dbErr)
 
-		uc := finish.New(repo, tx, nil, nil, nil)
+		uc := finish.New(repo, tx, nil, nil, nil, nil)
 		_, err := uc.Execute(context.Background(), tripID)
 
 		if !errors.Is(err, dbErr) {
