@@ -41,6 +41,7 @@ func TestFinishTripUseCase(t *testing.T) {
 		tx := NewMocktxManager(ctrl)
 		logger := NewMocklogger(ctrl)
 		metrics := NewMockmetrics(ctrl)
+		publisher := NewMockeventPublisher(ctrl)
 
 		expectedFinished := &model.Trip{
 			ID:         tripID,
@@ -82,13 +83,48 @@ func TestFinishTripUseCase(t *testing.T) {
 			IncTripsCompleted(gomock.Any()).
 			Times(1)
 
-		uc := finish.New(repo, tx, logger, metrics)
+		publisher.EXPECT().
+			PublishTripCompleted(gomock.Any(), expectedFinished).
+			Return(nil)
+
+		uc := finish.New(repo, tx, logger, metrics, publisher)
 		res, err := uc.Execute(context.Background(), tripID)
 		if err != nil {
 			t.Fatalf("expected nil error, got: %v", err)
 		}
 		if res == nil || res.Status != model.StatusCompleted {
 			t.Fatalf("expected completed status, got: %v", res)
+		}
+	})
+
+	t.Run("publish error does not fail finish", func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		defer ctrl.Finish()
+
+		repo := NewMocktripRepository(ctrl)
+		tx := NewMocktxManager(ctrl)
+		logger := NewMocklogger(ctrl)
+		publisher := NewMockeventPublisher(ctrl)
+
+		expectedFinished := &model.Trip{ID: tripID, Status: model.StatusCompleted, FinishedAt: &now}
+
+		tx.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, fn func(context.Context) error) error {
+			return fn(ctx)
+		})
+		repo.EXPECT().GetByID(gomock.Any(), tripID).Return(activeTrip, nil)
+		repo.EXPECT().Finish(gomock.Any(), tripID, gomock.Any()).Return(expectedFinished, nil)
+		repo.EXPECT().AddStatusHistory(gomock.Any(), gomock.Any()).Return(nil)
+		logger.EXPECT().InfoContext(gomock.Any(), "trip completed", gomock.Any()).Times(1)
+		publisher.EXPECT().PublishTripCompleted(gomock.Any(), expectedFinished).Return(errors.New("broker down"))
+		logger.EXPECT().ErrorContext(gomock.Any(), "failed to publish trip completed event", gomock.Any()).Times(1)
+
+		uc := finish.New(repo, tx, logger, nil, publisher)
+		res, err := uc.Execute(context.Background(), tripID)
+		if err != nil {
+			t.Fatalf("expected nil error on publish failure, got: %v", err)
+		}
+		if res == nil || res.Status != model.StatusCompleted {
+			t.Fatalf("expected completed trip, got: %v", res)
 		}
 	})
 
@@ -113,7 +149,7 @@ func TestFinishTripUseCase(t *testing.T) {
 			GetByID(gomock.Any(), tripID).
 			Return(&completedTrip, nil)
 
-		uc := finish.New(repo, tx, nil, nil)
+		uc := finish.New(repo, tx, nil, nil, nil)
 		_, err := uc.Execute(context.Background(), tripID)
 
 		if !errors.Is(err, domainTrip.ErrTripCompleted) {
@@ -138,7 +174,7 @@ func TestFinishTripUseCase(t *testing.T) {
 			GetByID(gomock.Any(), tripID).
 			Return(nil, domainTrip.ErrTripNotFound)
 
-		uc := finish.New(repo, tx, nil, nil)
+		uc := finish.New(repo, tx, nil, nil, nil)
 		_, err := uc.Execute(context.Background(), tripID)
 
 		if !errors.Is(err, domainTrip.ErrTripNotFound) {
@@ -168,7 +204,7 @@ func TestFinishTripUseCase(t *testing.T) {
 			Finish(gomock.Any(), tripID, gomock.Any()).
 			Return(nil, dbErr)
 
-		uc := finish.New(repo, tx, nil, nil)
+		uc := finish.New(repo, tx, nil, nil, nil)
 		_, err := uc.Execute(context.Background(), tripID)
 
 		if !errors.Is(err, dbErr) {

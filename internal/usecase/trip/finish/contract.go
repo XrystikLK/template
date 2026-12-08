@@ -23,9 +23,14 @@ type (
 
 	logger interface {
 		InfoContext(ctx context.Context, msg string, args ...any)
+		ErrorContext(ctx context.Context, msg string, args ...any)
 	}
 
 	metrics interface {
 		IncTripsCompleted(ctx context.Context)
+	}
+
+	eventPublisher interface {
+		PublishTripCompleted(ctx context.Context, trip *model.Trip) error
 	}
 )

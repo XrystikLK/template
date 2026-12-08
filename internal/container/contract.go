@@ -29,4 +29,13 @@ type (
 	pushCloser interface {
 		Close() error
 	}
+
+	kafkaProducerCloser interface {
+		Close()
+	}
+
+	commandsConsumer interface {
+		Start(ctx context.Context)
+		Shutdown(ctx context.Context) error
+	}
 )
