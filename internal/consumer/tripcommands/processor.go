@@ -173,10 +173,11 @@ func parseCreateTripCommand(data []byte) (cmdCreate.Command, string, error) {
 	if raw.Price == nil {
 		return cmdCreate.Command{}, reasonValidationError, &domainTrip.ValidationError{Field: "price", Message: errMsgRequired}
 	}
-	if raw.IssuedAt != nil && *raw.IssuedAt != "" {
-		if _, err := time.Parse(time.RFC3339, *raw.IssuedAt); err != nil {
-			return cmdCreate.Command{}, reasonValidationError, &domainTrip.ValidationError{Field: "issued_at", Message: "must be valid RFC3339"}
-		}
+	if raw.IssuedAt == nil || *raw.IssuedAt == "" {
+		return cmdCreate.Command{}, reasonValidationError, &domainTrip.ValidationError{Field: "issued_at", Message: errMsgRequired}
+	}
+	if _, err := time.Parse(time.RFC3339, *raw.IssuedAt); err != nil {
+		return cmdCreate.Command{}, reasonValidationError, &domainTrip.ValidationError{Field: "issued_at", Message: "must be valid RFC3339"}
 	}
 
 	return cmdCreate.Command{

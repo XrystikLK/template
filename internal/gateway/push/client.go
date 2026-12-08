@@ -31,11 +31,6 @@ var (
 	ErrUnexpected        = errors.New("push service unexpected error")
 )
 
-type logger interface {
-	WarnContext(ctx context.Context, msg string, args ...any)
-	ErrorContext(ctx context.Context, msg string, args ...any)
-}
-
 type metrics interface {
 	RecordRPCClientDuration(ctx context.Context, durationSec float64, method, statusCode string)
 }
@@ -67,11 +62,10 @@ type Client struct {
 	client  pushv1.PushServiceClient
 	timeout time.Duration
 	tracer  trace.Tracer
-	logger  logger
 	metrics metrics
 }
 
-func New(target string, timeout time.Duration, tracer trace.Tracer, log logger, m metrics, opts ...grpc.DialOption) (*Client, error) {
+func New(target string, timeout time.Duration, tracer trace.Tracer, m metrics, opts ...grpc.DialOption) (*Client, error) {
 	if strings.TrimSpace(target) == "" {
 		return nil, errors.New("push service gRPC address cannot be empty")
 	}
@@ -93,7 +87,6 @@ func New(target string, timeout time.Duration, tracer trace.Tracer, log logger, 
 		client:  pushv1.NewPushServiceClient(conn),
 		timeout: timeout,
 		tracer:  tracer,
-		logger:  log,
 		metrics: m,
 	}, nil
 }
@@ -155,29 +148,20 @@ func (c *Client) RequestPosition(ctx context.Context, driverID, tripID uuid.UUID
 		span.RecordError(mappedErr)
 		span.SetStatus(otelCodes.Error, mappedErr.Error())
 	}
-	if c.logger != nil {
-		c.logger.WarnContext(callCtx, "push service gRPC request failed",
-			"rpc.method", sendPushMethod,
-			"rpc.grpc.status_code", code.String(),
-			"trip_id", tripID.String(),
-			"driver_id", driverID.String(),
-			"error", err.Error(),
-		)
-	}
 	return mappedErr
 }
 
 func mapGRPCError(code codes.Code, err error) error {
 	switch code {
 	case codes.Unavailable:
-		return fmt.Errorf("%w: %v", ErrUnavailable, err)
+		return fmt.Errorf("%w (grpc_code=%s): %v", ErrUnavailable, code.String(), err)
 	case codes.DeadlineExceeded:
-		return fmt.Errorf("%w: %v", ErrDeadlineExceeded, err)
+		return fmt.Errorf("%w (grpc_code=%s): %v", ErrDeadlineExceeded, code.String(), err)
 	case codes.ResourceExhausted:
-		return fmt.Errorf("%w: %v", ErrResourceExhausted, err)
+		return fmt.Errorf("%w (grpc_code=%s): %v", ErrResourceExhausted, code.String(), err)
 	case codes.InvalidArgument:
-		return fmt.Errorf("%w: %v", ErrClient, err)
+		return fmt.Errorf("%w (grpc_code=%s): %v", ErrClient, code.String(), err)
 	default:
-		return fmt.Errorf("%w: %v", ErrUnexpected, err)
+		return fmt.Errorf("%w (grpc_code=%s): %v", ErrUnexpected, code.String(), err)
 	}
 }

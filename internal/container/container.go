@@ -73,7 +73,7 @@ func New(ctx context.Context, cfg *config.Config) (*Container, error) {
 		return nil, err
 	}
 
-	pushGateway, err := push.New(cfg.PushGRPCAddr, cfg.PushRequestTimeout, tel.Tracer, logger, tel.Metrics)
+	pushGateway, err := push.New(cfg.PushGRPCAddr, cfg.PushRequestTimeout, tel.Tracer, tel.Metrics)
 	if err != nil {
 		pool.Close()
 		_ = tel.Shutdown(ctx)
@@ -259,16 +259,21 @@ func (c *Container) Shutdown(ctx context.Context) error {
 		}
 	}
 
+	var bgErr error
 	if c.positionsWorker != nil {
 		if workerErr := c.positionsWorker.Shutdown(ctx); workerErr != nil {
-			return errors.Join(serverErr, workerErr)
+			bgErr = errors.Join(bgErr, workerErr)
 		}
 	}
 
 	if c.commandsConsumer != nil {
 		if consumerErr := c.commandsConsumer.Shutdown(ctx); consumerErr != nil {
-			return errors.Join(serverErr, consumerErr)
+			bgErr = errors.Join(bgErr, consumerErr)
 		}
+	}
+
+	if bgErr != nil {
+		return errors.Join(serverErr, bgErr)
 	}
 
 	if c.pushClient != nil {
@@ -304,6 +309,10 @@ func (c *Container) Shutdown(ctx context.Context) error {
 
 func (c *Container) Addr() string {
 	return c.server.Addr
+}
+
+func (c *Container) GRPCAddr() string {
+	return c.grpcAddr
 }
 
 func (c *Container) Logger() *slog.Logger {

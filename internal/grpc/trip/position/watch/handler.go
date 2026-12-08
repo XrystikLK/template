@@ -33,6 +33,9 @@ func (h *Handler) Handle(req *tripv1.WatchTripPositionsRequest, stream tripv1.Tr
 		return domainerror.FromError(ctx, err)
 	}
 
+	ch, unsubscribe := h.subscriber.Subscribe(tripID)
+	defer unsubscribe()
+
 	trip, err := h.tripGetter.Execute(ctx, tripID)
 	if err != nil {
 		return domainerror.FromError(ctx, err)
@@ -41,9 +44,6 @@ func (h *Handler) Handle(req *tripv1.WatchTripPositionsRequest, stream tripv1.Tr
 	if trip.Status == model.StatusCompleted {
 		return nil
 	}
-
-	ch, unsubscribe := h.subscriber.Subscribe(tripID)
-	defer unsubscribe()
 
 	if err := stream.SendHeader(metadata.MD{}); err != nil {
 		return err

@@ -30,7 +30,10 @@ func main() {
 	}
 	defer stop()
 
-	app.Logger().Info("service starting", slog.String("addr", app.Addr()))
+	app.Logger().Info("service starting",
+		slog.String("http_addr", app.Addr()),
+		slog.String("grpc_addr", app.GRPCAddr()),
+	)
 
 	go func() {
 		if err := app.Start(); err != nil && !errors.Is(err, http.ErrServerClosed) {

@@ -80,8 +80,14 @@ func TestConsumer_Integration_CreatesTripFromKafkaTopic(t *testing.T) {
 	}).FirstErr()
 	require.NoError(t, err)
 
+	var createdTripID uuid.UUID
 	require.Eventually(t, func() bool {
-		exists, checkErr := repo.HasProcessedCommand(ctx, commandID)
-		return checkErr == nil && exists
+		scanErr := pool.QueryRow(ctx, `SELECT trip_id FROM processed_commands WHERE command_id = $1`, commandID).Scan(&createdTripID)
+		return scanErr == nil && createdTripID != uuid.Nil
 	}, 15*time.Second, 200*time.Millisecond)
+
+	createdTrip, err := repo.GetByID(ctx, createdTripID)
+	require.NoError(t, err)
+	require.Equal(t, driverID, createdTrip.DriverID)
+	require.Equal(t, int64(1450), createdTrip.Price)
 }

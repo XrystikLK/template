@@ -169,6 +169,9 @@ func Load() (*Config, error) {
 
 	grpcAddr := envOrDefault("GRPC_ADDR", ":9091")
 	brokers := parseCSVEnv("BROKER_BROKERS")
+	if len(brokers) == 0 {
+		return nil, fmt.Errorf("переменная BROKER_BROKERS обязательна, но не задана")
+	}
 	tripEventsTopic := envOrDefault("TRIP_EVENTS_TOPIC", "trip.events.v1")
 	tripCommandsTopic := envOrDefault("TRIP_COMMANDS_TOPIC", "trip.commands.v1")
 	tripCommandsDLQTopic := envOrDefault("TRIP_COMMANDS_DLQ_TOPIC", "trip.commands.v1.dlq")

@@ -55,7 +55,7 @@ make run
 | `PUSH_GRPC_ADDR` | `localhost:9090` | Адрес gRPC-сервера Push Service |
 | `PUSH_REQUEST_TIMEOUT` | `1s` | Таймаут запроса к Push Service |
 | `GRPC_ADDR` | `:9091` | Адрес и порт gRPC-сервера TripService |
-| `BROKER_BROKERS` | — | Список брокеров Kafka/Redpanda через запятую |
+| `BROKER_BROKERS` | обязательная | Список брокеров Kafka/Redpanda через запятую |
 | `TRIP_EVENTS_TOPIC` | `trip.events.v1` | Топик публикации событий `TripCompletedEvent` |
 | `TRIP_COMMANDS_TOPIC` | `trip.commands.v1` | Топик входящих команд `CreateTripCommand` |
 | `TRIP_COMMANDS_DLQ_TOPIC` | `trip.commands.v1.dlq` | Топик DLQ для необработанных команд |
@@ -68,9 +68,9 @@ make run
 * `make run` — запуск сервиса локально.
 * `make migrate` — накат всех миграций БД.
 * `make migrate-down` — откат последней миграции.
-* `make generate` — генерация типов и серверных интерфейсов из OpenAPI контракта, генерация моков `mockgen`.
+* `make generate` — генерация типов и серверов из OpenAPI (`oapi-codegen`), protobuf/gRPC (`buf generate`) и моков (`mockgen`).
 * `make test` — запуск unit-тестов с расчетом покрытия `domain` и `usecase` (покрытие > 95%).
-* `make test-integration` — запуск интеграционных тестов с тегом `integration` на реальном PostgreSQL.
+* `make test-integration` — запуск интеграционных тестов с тегом `integration` на реальном PostgreSQL и Kafka/Redpanda.
 * `make lint` — запуск `golangci-lint` с правилами `depguard`.
 
 ---

@@ -161,6 +161,21 @@ func TestWatchTripPositions_ErrorsAndCancel(t *testing.T) {
 		cancel()
 		_, _ = stream.Recv()
 	})
+
+	t.Run("concurrent finish during trip lookup closes stream without hanging", func(t *testing.T) {
+		tripID := uuid.New()
+		getter.EXPECT().Execute(gomock.Any(), tripID).DoAndReturn(func(_ context.Context, id uuid.UUID) (*model.Trip, error) {
+			hub.CloseTrip(id)
+			return &model.Trip{ID: id, Status: model.StatusActive}, nil
+		})
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+
+		stream, err := client.WatchTripPositions(ctx, &tripv1.WatchTripPositionsRequest{TripId: tripID.String()})
+		require.NoError(t, err)
+		_, err = stream.Recv()
+		require.True(t, errors.Is(err, io.EOF))
+	})
 }
 
 func TestWatchTripPositions_SlowClientDisconnectedWithoutBlockingFast(t *testing.T) {

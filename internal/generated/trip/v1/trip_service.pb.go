@@ -534,9 +534,6 @@ func (x *AddPositionRequest) GetRecordedAt() *timestamppb.Timestamp {
 type ListPositionsRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	TripId        string                 `protobuf:"bytes,1,opt,name=trip_id,json=tripId,proto3" json:"trip_id,omitempty"`
-	From          *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=from,proto3" json:"from,omitempty"`
-	To            *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=to,proto3" json:"to,omitempty"`
-	Limit         int32                  `protobuf:"varint,4,opt,name=limit,proto3" json:"limit,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -576,27 +573,6 @@ func (x *ListPositionsRequest) GetTripId() string {
 		return x.TripId
 	}
 	return ""
-}
-
-func (x *ListPositionsRequest) GetFrom() *timestamppb.Timestamp {
-	if x != nil {
-		return x.From
-	}
-	return nil
-}
-
-func (x *ListPositionsRequest) GetTo() *timestamppb.Timestamp {
-	if x != nil {
-		return x.To
-	}
-	return nil
-}
-
-func (x *ListPositionsRequest) GetLimit() int32 {
-	if x != nil {
-		return x.Limit
-	}
-	return 0
 }
 
 type ListPositionsResponse struct {
@@ -731,12 +707,9 @@ const file_trip_v1_trip_service_proto_rawDesc = "" +
 	"\atrip_id\x18\x01 \x01(\tR\x06tripId\x12=\n" +
 	"\vcoordinates\x18\x02 \x01(\v2\x1b.tripgo.trip.v1.CoordinatesR\vcoordinates\x12;\n" +
 	"\vrecorded_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
-	"recordedAt\"\xa1\x01\n" +
+	"recordedAt\"/\n" +
 	"\x14ListPositionsRequest\x12\x17\n" +
-	"\atrip_id\x18\x01 \x01(\tR\x06tripId\x12.\n" +
-	"\x04from\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\x04from\x12*\n" +
-	"\x02to\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\x02to\x12\x14\n" +
-	"\x05limit\x18\x04 \x01(\x05R\x05limit\"O\n" +
+	"\atrip_id\x18\x01 \x01(\tR\x06tripId\"O\n" +
 	"\x15ListPositionsResponse\x126\n" +
 	"\tpositions\x18\x01 \x03(\v2\x18.tripgo.trip.v1.PositionR\tpositions\"4\n" +
 	"\x19WatchTripPositionsRequest\x12\x17\n" +
@@ -798,26 +771,24 @@ var file_trip_v1_trip_service_proto_depIdxs = []int32{
 	1,  // 9: tripgo.trip.v1.CreateTripRequest.end_point:type_name -> tripgo.trip.v1.Coordinates
 	1,  // 10: tripgo.trip.v1.AddPositionRequest.coordinates:type_name -> tripgo.trip.v1.Coordinates
 	11, // 11: tripgo.trip.v1.AddPositionRequest.recorded_at:type_name -> google.protobuf.Timestamp
-	11, // 12: tripgo.trip.v1.ListPositionsRequest.from:type_name -> google.protobuf.Timestamp
-	11, // 13: tripgo.trip.v1.ListPositionsRequest.to:type_name -> google.protobuf.Timestamp
-	3,  // 14: tripgo.trip.v1.ListPositionsResponse.positions:type_name -> tripgo.trip.v1.Position
-	4,  // 15: tripgo.trip.v1.TripService.CreateTrip:input_type -> tripgo.trip.v1.CreateTripRequest
-	5,  // 16: tripgo.trip.v1.TripService.GetTrip:input_type -> tripgo.trip.v1.GetTripRequest
-	6,  // 17: tripgo.trip.v1.TripService.FinishTrip:input_type -> tripgo.trip.v1.FinishTripRequest
-	7,  // 18: tripgo.trip.v1.TripService.AddPosition:input_type -> tripgo.trip.v1.AddPositionRequest
-	8,  // 19: tripgo.trip.v1.TripService.ListPositions:input_type -> tripgo.trip.v1.ListPositionsRequest
-	10, // 20: tripgo.trip.v1.TripService.WatchTripPositions:input_type -> tripgo.trip.v1.WatchTripPositionsRequest
-	2,  // 21: tripgo.trip.v1.TripService.CreateTrip:output_type -> tripgo.trip.v1.Trip
-	2,  // 22: tripgo.trip.v1.TripService.GetTrip:output_type -> tripgo.trip.v1.Trip
-	2,  // 23: tripgo.trip.v1.TripService.FinishTrip:output_type -> tripgo.trip.v1.Trip
-	3,  // 24: tripgo.trip.v1.TripService.AddPosition:output_type -> tripgo.trip.v1.Position
-	9,  // 25: tripgo.trip.v1.TripService.ListPositions:output_type -> tripgo.trip.v1.ListPositionsResponse
-	3,  // 26: tripgo.trip.v1.TripService.WatchTripPositions:output_type -> tripgo.trip.v1.Position
-	21, // [21:27] is the sub-list for method output_type
-	15, // [15:21] is the sub-list for method input_type
-	15, // [15:15] is the sub-list for extension type_name
-	15, // [15:15] is the sub-list for extension extendee
-	0,  // [0:15] is the sub-list for field type_name
+	3,  // 12: tripgo.trip.v1.ListPositionsResponse.positions:type_name -> tripgo.trip.v1.Position
+	4,  // 13: tripgo.trip.v1.TripService.CreateTrip:input_type -> tripgo.trip.v1.CreateTripRequest
+	5,  // 14: tripgo.trip.v1.TripService.GetTrip:input_type -> tripgo.trip.v1.GetTripRequest
+	6,  // 15: tripgo.trip.v1.TripService.FinishTrip:input_type -> tripgo.trip.v1.FinishTripRequest
+	7,  // 16: tripgo.trip.v1.TripService.AddPosition:input_type -> tripgo.trip.v1.AddPositionRequest
+	8,  // 17: tripgo.trip.v1.TripService.ListPositions:input_type -> tripgo.trip.v1.ListPositionsRequest
+	10, // 18: tripgo.trip.v1.TripService.WatchTripPositions:input_type -> tripgo.trip.v1.WatchTripPositionsRequest
+	2,  // 19: tripgo.trip.v1.TripService.CreateTrip:output_type -> tripgo.trip.v1.Trip
+	2,  // 20: tripgo.trip.v1.TripService.GetTrip:output_type -> tripgo.trip.v1.Trip
+	2,  // 21: tripgo.trip.v1.TripService.FinishTrip:output_type -> tripgo.trip.v1.Trip
+	3,  // 22: tripgo.trip.v1.TripService.AddPosition:output_type -> tripgo.trip.v1.Position
+	9,  // 23: tripgo.trip.v1.TripService.ListPositions:output_type -> tripgo.trip.v1.ListPositionsResponse
+	3,  // 24: tripgo.trip.v1.TripService.WatchTripPositions:output_type -> tripgo.trip.v1.Position
+	19, // [19:25] is the sub-list for method output_type
+	13, // [13:19] is the sub-list for method input_type
+	13, // [13:13] is the sub-list for extension type_name
+	13, // [13:13] is the sub-list for extension extendee
+	0,  // [0:13] is the sub-list for field type_name
 }
 
 func init() { file_trip_v1_trip_service_proto_init() }

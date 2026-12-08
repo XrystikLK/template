@@ -102,6 +102,11 @@ func (uc *UseCase) Execute(ctx context.Context, cmd Command) (*model.Trip, error
 		return nil
 	})
 	if err != nil {
+		if errors.Is(err, domainTrip.ErrDriverBusy) {
+			if exists, checkErr := uc.repo.HasProcessedCommand(ctx, cmd.CommandID); checkErr == nil && exists {
+				return nil, ErrDuplicateCommand
+			}
+		}
 		return nil, err
 	}
 

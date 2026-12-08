@@ -43,8 +43,14 @@ func (t *dbTracer) TraceQueryEnd(ctx context.Context, conn *pgx.Conn, data pgx.T
 
 func extractCollection(sql string) string {
 	lower := strings.ToLower(sql)
+	if strings.Contains(lower, "processed_commands") {
+		return "processed_commands"
+	}
 	if strings.Contains(lower, "trip_status_history") {
 		return "trip_status_history"
+	}
+	if strings.Contains(lower, "trip_positions") {
+		return "trip_positions"
 	}
 	if strings.Contains(lower, "trips") {
 		return "trips"

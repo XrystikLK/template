@@ -72,14 +72,14 @@ func startBufconnServer(t *testing.T, srv *fakePushServer) *push.Client {
 	t.Cleanup(func() { _ = tp.Shutdown(context.Background()) })
 	otel.SetTextMapPropagator(propagation.TraceContext{})
 
-	client, err := push.New("passthrough:///bufnet", 500*time.Millisecond, tp.Tracer("test"), nil, nil, grpc.WithContextDialer(dialer))
+	client, err := push.New("passthrough:///bufnet", 500*time.Millisecond, tp.Tracer("test"), nil, grpc.WithContextDialer(dialer))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = client.Close() })
 	return client
 }
 
 func TestNewValidation(t *testing.T) {
-	_, err := push.New("", time.Second, nil, nil, nil)
+	_, err := push.New("", time.Second, nil, nil)
 	require.Error(t, err)
 }
 

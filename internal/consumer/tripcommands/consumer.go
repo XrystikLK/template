@@ -21,6 +21,7 @@ type Consumer struct {
 	client    *kgo.Client
 	admin     *kadm.Client
 	group     string
+	topic     string
 	processor *Processor
 	logger    logger
 	metrics   metrics
@@ -58,6 +59,7 @@ func NewConsumer(
 		client:    client,
 		admin:     kadm.NewClient(client),
 		group:     group,
+		topic:     topic,
 		processor: processor,
 		logger:    log,
 		metrics:   m,
@@ -71,6 +73,13 @@ func (c *Consumer) Start(ctx context.Context) {
 		c.cancelPoll = cancelPoll
 		c.cancelWork = cancelWork
 		c.done = make(chan struct{})
+
+		if c.logger != nil {
+			c.logger.InfoContext(ctx, "kafka commands consumer started",
+				"group", c.group,
+				"topic", c.topic,
+			)
+		}
 
 		go func() {
 			defer close(c.done)
@@ -106,6 +115,12 @@ func (c *Consumer) Shutdown(ctx context.Context) error {
 		}
 	}
 	c.client.Close()
+	if c.logger != nil {
+		c.logger.InfoContext(ctx, "kafka commands consumer stopped",
+			"group", c.group,
+			"topic", c.topic,
+		)
+	}
 	return nil
 }
 
@@ -130,7 +145,11 @@ func (c *Consumer) pollLoop(pollCtx, workCtx context.Context) {
 			}
 		})
 
-		var wg sync.WaitGroup
+		var (
+			wg       sync.WaitGroup
+			rewindMu sync.Mutex
+			rewind   map[string]map[int32]kgo.EpochOffset
+		)
 		fetches.EachPartition(func(p kgo.FetchTopicPartition) {
 			if len(p.Records) == 0 {
 				return
@@ -141,21 +160,37 @@ func (c *Consumer) pollLoop(pollCtx, workCtx context.Context) {
 			go func() {
 				defer wg.Done()
 				defer func() { <-sem }()
-				c.processPartition(workCtx, records)
+				if failed := c.processPartition(workCtx, records); failed != nil {
+					rewindMu.Lock()
+					if rewind == nil {
+						rewind = make(map[string]map[int32]kgo.EpochOffset)
+					}
+					if rewind[failed.Topic] == nil {
+						rewind[failed.Topic] = make(map[int32]kgo.EpochOffset)
+					}
+					rewind[failed.Topic][failed.Partition] = kgo.EpochOffset{
+						Epoch:  failed.LeaderEpoch,
+						Offset: failed.Offset,
+					}
+					rewindMu.Unlock()
+				}
 			}()
 		})
 		wg.Wait()
+		if len(rewind) > 0 {
+			c.client.SetOffsets(rewind)
+		}
 		c.client.AllowRebalance()
 	}
 }
 
-func (c *Consumer) processPartition(ctx context.Context, records []*kgo.Record) {
+func (c *Consumer) processPartition(ctx context.Context, records []*kgo.Record) *kgo.Record {
 	for _, rec := range records {
 		if ctx.Err() != nil {
-			return
+			return rec
 		}
 		if err := c.processor.Process(ctx, rec); err != nil {
-			return
+			return rec
 		}
 		commitCtx, cancel := context.WithTimeout(ctx, commitTimeout)
 		err := c.client.CommitRecords(commitCtx, rec)
@@ -169,15 +204,18 @@ func (c *Consumer) processPartition(ctx context.Context, records []*kgo.Record) 
 					"error", err.Error(),
 				)
 			}
-			return
+			return rec
 		}
 	}
+	return nil
 }
 
 func (c *Consumer) reportLagLoop(ctx context.Context) {
 	if c.metrics == nil || c.admin == nil {
 		return
 	}
+	c.reportLagOnce(ctx)
+
 	ticker := time.NewTicker(lagPollInterval)
 	defer ticker.Stop()
 
@@ -186,19 +224,23 @@ func (c *Consumer) reportLagLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			lagCtx, cancel := context.WithTimeout(ctx, commitTimeout)
-			lags, err := c.admin.Lag(lagCtx, c.group)
-			cancel()
-			if err != nil {
-				continue
-			}
-			var total int64
-			lags.Each(func(dl kadm.DescribedGroupLag) {
-				if dl.FetchErr == nil {
-					total += dl.Lag.Total()
-				}
-			})
-			c.metrics.SetConsumerLag(total)
+			c.reportLagOnce(ctx)
 		}
 	}
+}
+
+func (c *Consumer) reportLagOnce(ctx context.Context) {
+	lagCtx, cancel := context.WithTimeout(ctx, commitTimeout)
+	lags, err := c.admin.Lag(lagCtx, c.group)
+	cancel()
+	if err != nil {
+		return
+	}
+	var total int64
+	lags.Each(func(dl kadm.DescribedGroupLag) {
+		if dl.FetchErr == nil {
+			total += dl.Lag.Total()
+		}
+	})
+	c.metrics.SetConsumerLag(total)
 }

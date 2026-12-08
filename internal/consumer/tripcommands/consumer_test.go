@@ -182,3 +182,25 @@ func TestProcessor_ContinuesW3CTraceFromHeaders(t *testing.T) {
 	require.NoError(t, proc.Process(context.Background(), rec))
 	require.Equal(t, expectedTraceID, gotTraceID)
 }
+
+func TestProcessor_MissingIssuedAtSentToDLQ(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	creator := NewMockcommandCreator(ctrl)
+	dlq := NewMockdlqPublisher(ctrl)
+	m := NewMockmetrics(ctrl)
+
+	var rawMap map[string]any
+	require.NoError(t, json.Unmarshal(validCommandPayload(t, uuid.New(), uuid.New()), &rawMap))
+	delete(rawMap, "issued_at")
+	payload, err := json.Marshal(rawMap)
+	require.NoError(t, err)
+
+	rec := &kgo.Record{Topic: testCommandsTopic, Value: payload}
+	dlq.EXPECT().PublishDLQ(gomock.Any(), rec, "validation_error", gomock.Any()).Return(nil)
+	m.EXPECT().IncCommandsConsumed(gomock.Any(), "dlq").Times(1)
+
+	proc := tripcommands.NewProcessor(creator, dlq, nil, nil, m)
+	require.NoError(t, proc.Process(context.Background(), rec))
+}

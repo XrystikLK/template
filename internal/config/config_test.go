@@ -13,13 +13,23 @@ import (
 
 func TestConfig_Load_MissingDatabaseURL(t *testing.T) {
 	t.Setenv("DATABASE_URL", "")
+	t.Setenv("BROKER_BROKERS", "localhost:9092")
 	_, err := config.Load()
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "DATABASE_URL")
 }
 
+func TestConfig_Load_MissingBrokerBrokers(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://user:pass@localhost:5432/db")
+	t.Setenv("BROKER_BROKERS", "")
+	_, err := config.Load()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "BROKER_BROKERS")
+}
+
 func TestConfig_Load_Defaults(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://user:pass@localhost:5432/db")
+	t.Setenv("BROKER_BROKERS", "localhost:9092")
 	t.Setenv("HTTP_ADDR", "")
 	t.Setenv("LOG_LEVEL", "")
 	t.Setenv("DATABASE_MAX_CONNS", "")
@@ -31,7 +41,6 @@ func TestConfig_Load_Defaults(t *testing.T) {
 	t.Setenv("HTTP_READ_TIMEOUT", "")
 	t.Setenv("GRPC_ADDR", "")
 	t.Setenv("PUSH_GRPC_ADDR", "")
-	t.Setenv("BROKER_BROKERS", "")
 	t.Setenv("TRIP_EVENTS_TOPIC", "")
 	t.Setenv("TRIP_COMMANDS_TOPIC", "")
 	t.Setenv("TRIP_COMMANDS_DLQ_TOPIC", "")
@@ -59,7 +68,7 @@ func TestConfig_Load_Defaults(t *testing.T) {
 	assert.Equal(t, "localhost:9090", cfg.PushGRPCAddr)
 	assert.Equal(t, 1*time.Second, cfg.PushRequestTimeout)
 	assert.Equal(t, ":9091", cfg.GRPCAddr)
-	assert.Empty(t, cfg.BrokerBrokers)
+	assert.Equal(t, []string{"localhost:9092"}, cfg.BrokerBrokers)
 	assert.Equal(t, "trip.events.v1", cfg.TripEventsTopic)
 	assert.Equal(t, "trip.commands.v1", cfg.TripCommandsTopic)
 	assert.Equal(t, "trip.commands.v1.dlq", cfg.TripCommandsDLQTopic)
@@ -107,6 +116,7 @@ func TestConfig_Load_CustomValid(t *testing.T) {
 
 func TestConfig_Load_InvalidMaxConns(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://localhost/db")
+	t.Setenv("BROKER_BROKERS", "localhost:9092")
 	t.Setenv("DATABASE_MAX_CONNS", "zero")
 	_, err := config.Load()
 	require.Error(t, err)
@@ -120,6 +130,7 @@ func TestConfig_Load_InvalidMaxConns(t *testing.T) {
 
 func TestConfig_Load_MinExceedsMaxConns(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://localhost/db")
+	t.Setenv("BROKER_BROKERS", "localhost:9092")
 	t.Setenv("DATABASE_MAX_CONNS", "5")
 	t.Setenv("DATABASE_MIN_CONNS", "10")
 	_, err := config.Load()
@@ -129,6 +140,7 @@ func TestConfig_Load_MinExceedsMaxConns(t *testing.T) {
 
 func TestConfig_Load_InvalidDuration(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://localhost/db")
+	t.Setenv("BROKER_BROKERS", "localhost:9092")
 	t.Setenv("DATABASE_CONNECT_TIMEOUT", "not-a-duration")
 	_, err := config.Load()
 	require.Error(t, err)
@@ -142,6 +154,7 @@ func TestConfig_Load_InvalidDuration(t *testing.T) {
 
 func TestConfig_Load_InvalidLogLevel(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://localhost/db")
+	t.Setenv("BROKER_BROKERS", "localhost:9092")
 	t.Setenv("LOG_LEVEL", "superverbose")
 	_, err := config.Load()
 	require.Error(t, err)
@@ -150,6 +163,7 @@ func TestConfig_Load_InvalidLogLevel(t *testing.T) {
 
 func TestConfig_Load_OtelOptions(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://localhost/db")
+	t.Setenv("BROKER_BROKERS", "localhost:9092")
 	t.Setenv("OTEL_EXPORTER_OTLP_PROTOCOL", "grpc-unsupported")
 	_, err := config.Load()
 	require.Error(t, err)

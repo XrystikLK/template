@@ -86,3 +86,26 @@ func TestContainer_Shutdown_SkipsDependenciesWhenWorkersTimeOut(t *testing.T) {
 	err := app.Shutdown(ctx)
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 }
+
+func TestContainer_Shutdown_StopsConsumerEvenWhenPositionsWorkerFails(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	pool := NewMockdbPool(ctrl)
+	tel := NewMocktelemetryShutdown(ctrl)
+	worker := NewMockpositionsService(ctrl)
+	consumer := NewMockcommandsConsumer(ctrl)
+	push := NewMockpushCloser(ctrl)
+	grpcSrv := NewMockgrpcServer(ctrl)
+
+	gomock.InOrder(
+		grpcSrv.EXPECT().GracefulStop(),
+		worker.EXPECT().Shutdown(gomock.Any()).Return(context.DeadlineExceeded),
+		consumer.EXPECT().Shutdown(gomock.Any()).Return(nil),
+	)
+
+	app := container.NewForTestWithConsumer(&http.Server{ReadHeaderTimeout: time.Second}, grpcSrv, pool, tel, worker, consumer, push)
+
+	err := app.Shutdown(context.Background())
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+}

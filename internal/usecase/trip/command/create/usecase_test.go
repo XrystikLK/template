@@ -108,7 +108,7 @@ func TestCreateCommandUseCase(t *testing.T) {
 		require.Error(t, err)
 	})
 
-	t.Run("save error", func(t *testing.T) {
+	t.Run("save error driver busy for new command", func(t *testing.T) {
 		ctrl := gomock.NewController(t)
 		defer ctrl.Finish()
 
@@ -118,12 +118,36 @@ func TestCreateCommandUseCase(t *testing.T) {
 		tx.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, fn func(context.Context) error) error {
 			return fn(ctx)
 		})
-		repo.EXPECT().HasProcessedCommand(gomock.Any(), validCmd.CommandID).Return(false, nil)
-		repo.EXPECT().Save(gomock.Any(), gomock.Any()).Return(domainTrip.ErrDriverBusy)
+		gomock.InOrder(
+			repo.EXPECT().HasProcessedCommand(gomock.Any(), validCmd.CommandID).Return(false, nil),
+			repo.EXPECT().Save(gomock.Any(), gomock.Any()).Return(domainTrip.ErrDriverBusy),
+			repo.EXPECT().HasProcessedCommand(gomock.Any(), validCmd.CommandID).Return(false, nil),
+		)
 
 		uc := cmdCreate.New(repo, tx, nil, nil)
 		_, err := uc.Execute(context.Background(), validCmd)
 		require.ErrorIs(t, err, domainTrip.ErrDriverBusy)
+	})
+
+	t.Run("concurrent duplicate returning driver busy maps to ErrDuplicateCommand", func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		defer ctrl.Finish()
+
+		repo := NewMocktripRepository(ctrl)
+		tx := NewMocktxManager(ctrl)
+
+		tx.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, fn func(context.Context) error) error {
+			return fn(ctx)
+		})
+		gomock.InOrder(
+			repo.EXPECT().HasProcessedCommand(gomock.Any(), validCmd.CommandID).Return(false, nil),
+			repo.EXPECT().Save(gomock.Any(), gomock.Any()).Return(domainTrip.ErrDriverBusy),
+			repo.EXPECT().HasProcessedCommand(gomock.Any(), validCmd.CommandID).Return(true, nil),
+		)
+
+		uc := cmdCreate.New(repo, tx, nil, nil)
+		_, err := uc.Execute(context.Background(), validCmd)
+		require.ErrorIs(t, err, cmdCreate.ErrDuplicateCommand)
 	})
 
 	t.Run("status history error", func(t *testing.T) {
