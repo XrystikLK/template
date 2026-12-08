@@ -2,11 +2,11 @@ package container
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/XrystikLK/template/internal/config"
 	domainTrip "github.com/XrystikLK/template/internal/domain/trip"
@@ -34,12 +34,12 @@ import (
 
 type Container struct {
 	server          *http.Server
-	pool            *pgxpool.Pool
-	telemetry       *telemetry.Telemetry
+	pool            dbPool
+	telemetry       telemetryShutdown
 	logger          *slog.Logger
-	positionsWorker *workerPositions.Service
+	positionsWorker positionsService
 	workerCtx       context.Context
-	pushClient      *push.Client
+	pushClient      pushCloser
 }
 
 func New(ctx context.Context, cfg *config.Config) (*Container, error) {
@@ -145,7 +145,9 @@ func (c *Container) Shutdown(ctx context.Context) error {
 	}
 
 	if c.positionsWorker != nil {
-		c.positionsWorker.Shutdown(ctx)
+		if workerErr := c.positionsWorker.Shutdown(ctx); workerErr != nil {
+			return errors.Join(serverErr, workerErr)
+		}
 	}
 
 	if c.pushClient != nil {

@@ -73,7 +73,10 @@ func (q *Queue) tryPush(ctx context.Context, task Task, fromScan bool) bool {
 		newest := q.pending[0]
 		if !task.LastActivityAt.Before(newest.LastActivityAt) {
 			q.mu.Unlock()
-			q.recordDrop(ctx, task.TripID)
+			if q.metrics != nil {
+				q.metrics.IncStaleChecks(ctx, "dropped")
+			}
+			q.recordDroppedRequest(ctx, task.TripID)
 			return false
 		}
 		evicted = newest
@@ -89,7 +92,7 @@ func (q *Queue) tryPush(ctx context.Context, task Task, fromScan bool) bool {
 	q.signalReady()
 	q.mu.Unlock()
 	if evicted != nil {
-		q.recordDrop(ctx, evicted.TripID)
+		q.recordDroppedRequest(ctx, evicted.TripID)
 	}
 	if q.metrics != nil {
 		q.metrics.IncStaleChecks(ctx, "queued")
@@ -97,9 +100,8 @@ func (q *Queue) tryPush(ctx context.Context, task Task, fromScan bool) bool {
 	return true
 }
 
-func (q *Queue) recordDrop(ctx context.Context, tripID uuid.UUID) {
+func (q *Queue) recordDroppedRequest(ctx context.Context, tripID uuid.UUID) {
 	if q.metrics != nil {
-		q.metrics.IncStaleChecks(ctx, "dropped")
 		q.metrics.IncPositionRequests(ctx, "dropped")
 	}
 	if q.logger != nil {

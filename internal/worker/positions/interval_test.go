@@ -47,7 +47,7 @@ func TestScanReadsAll250TripsInThreeBatches(t *testing.T) {
 		scanner.Start(ctx)
 		ticks <- scanAt
 		synctest.Wait()
-		scanner.Stop(ctx)
+		require.NoError(t, scanner.Stop(ctx))
 		queue.Close()
 
 		push := NewMockpushGateway(ctrl)
@@ -116,7 +116,7 @@ func TestCoordinateSavedDuringScanInvalidatesSnapshot(t *testing.T) {
 
 		svc := positions.NewService(repo, push, ticker, 4, 1, time.Second, time.Minute, 100, time.Minute, nil, nil, nil)
 		svc.Start(t.Context())
-		defer svc.Shutdown(t.Context())
+		defer func() { require.NoError(t, svc.Shutdown(t.Context())) }()
 		ticks <- time.Now()
 		synctest.Wait()
 		svc.Cancel(trip.ID)
@@ -184,7 +184,7 @@ func TestDelayedWorkerRespectsCheckInterval(t *testing.T) {
 
 		svc := positions.NewService(repo, push, ticker, 4, 1, time.Second, time.Minute, 100, time.Minute, nil, nil, nil)
 		svc.Start(t.Context())
-		defer svc.Shutdown(t.Context())
+		defer func() { require.NoError(t, svc.Shutdown(t.Context())) }()
 		ticks <- time.Now()
 		synctest.Wait()
 		<-time.After(800 * time.Millisecond)

@@ -67,21 +67,31 @@ func (s *Service) Cancel(tripID uuid.UUID) {
 	s.queue.Cancel(tripID)
 }
 
-func (s *Service) Shutdown(ctx context.Context) {
+func (s *Service) Shutdown(ctx context.Context) error {
 	s.startOnce.Do(func() {})
 	if s.cancelWorkers != nil {
 		defer s.cancelWorkers()
 	}
-	s.scanner.Stop(ctx)
-	if ctx.Err() != nil && s.cancelWorkers != nil {
+	scannerErr := s.scanner.Stop(ctx)
+	if scannerErr != nil && s.cancelWorkers != nil {
 		s.cancelWorkers()
 	}
 	s.queue.Close()
 	if s.workersDone == nil {
-		return
+		return scannerErr
 	}
 	select {
 	case <-s.workersDone:
+		return scannerErr
+	default:
+	}
+	select {
+	case <-s.workersDone:
+		return scannerErr
 	case <-ctx.Done():
+		if s.cancelWorkers != nil {
+			s.cancelWorkers()
+		}
+		return ctx.Err()
 	}
 }

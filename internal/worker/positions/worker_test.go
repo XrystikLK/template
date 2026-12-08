@@ -247,7 +247,8 @@ func TestGracefulShutdownNoGoroutineLeaks(t *testing.T) {
 	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer shutdownCancel()
 
-	svc.Shutdown(shutdownCtx)
+	err := svc.Shutdown(shutdownCtx)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
 	require.ErrorIs(t, shutdownCtx.Err(), context.DeadlineExceeded)
 	require.ErrorIs(t, <-scanStopped, context.Canceled)
 	select {
@@ -256,6 +257,83 @@ func TestGracefulShutdownNoGoroutineLeaks(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("push request was not canceled at shutdown deadline")
 	}
+}
+
+func TestServiceShutdownReturnsErrorWhenScannerExceedsDeadline(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	mockRepo := NewMocktripRepository(ctrl)
+	mockGateway := NewMockpushGateway(ctrl)
+	ticker := NewMockTicker(ctrl)
+	ticks := make(chan time.Time)
+	ticker.EXPECT().Chan().Return((<-chan time.Time)(ticks)).AnyTimes()
+	ticker.EXPECT().Stop()
+
+	scanStarted := make(chan struct{})
+	releaseScan := make(chan struct{})
+	scanCtxCanceled := make(chan error, 1)
+	mockRepo.EXPECT().GetStaleTrips(gomock.Any(), gomock.Any(), gomock.Any()).
+		DoAndReturn(func(ctx context.Context, _ time.Duration, _ model.StaleTripPage) ([]model.StaleTrip, error) {
+			close(scanStarted)
+			<-releaseScan
+			scanCtxCanceled <- ctx.Err()
+			return nil, ctx.Err()
+		})
+
+	svc := positions.NewService(
+		mockRepo,
+		mockGateway,
+		ticker,
+		10,
+		1,
+		30*time.Second,
+		60*time.Second,
+		100,
+		time.Second,
+		nil,
+		nil,
+		nil,
+	)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	svc.Start(ctx)
+	ticks <- time.Now()
+	<-scanStarted
+
+	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer shutdownCancel()
+
+	err := svc.Shutdown(shutdownCtx)
+	close(releaseScan)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.ErrorIs(t, <-scanCtxCanceled, context.Canceled)
+}
+
+func TestPriorityQueueEvictionRecordsSingleStaleCheckPerPush(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	mockMetrics := NewMockmetrics(ctrl)
+	mockLogger := NewMocklogger(ctrl)
+	q := positions.NewQueue(1, mockMetrics, mockLogger)
+
+	now := time.Now()
+	newer := positions.Task{TripID: uuid.New(), DriverID: uuid.New(), LastActivityAt: now}
+	older := positions.Task{TripID: uuid.New(), DriverID: uuid.New(), LastActivityAt: now.Add(-time.Minute)}
+
+	gomock.InOrder(
+		mockMetrics.EXPECT().SetQueueSize(int64(1)),
+		mockMetrics.EXPECT().IncStaleChecks(gomock.Any(), "queued"),
+		mockMetrics.EXPECT().SetQueueSize(int64(1)),
+		mockMetrics.EXPECT().IncPositionRequests(gomock.Any(), "dropped"),
+		mockLogger.EXPECT().WarnContext(gomock.Any(), "positions queue is full, task dropped", "trip_id", newer.TripID.String()),
+		mockMetrics.EXPECT().IncStaleChecks(gomock.Any(), "queued"),
+	)
+
+	require.True(t, q.TryPush(context.Background(), newer))
+	require.True(t, q.TryPush(context.Background(), older))
 }
 
 func TestPushServiceErrorDoesNotCrashWorker(t *testing.T) {
@@ -350,6 +428,6 @@ func TestScannerNonOverlappingTicks(t *testing.T) {
 	}
 
 	close(finishFirst)
-	scanner.Stop(context.Background())
+	require.NoError(t, scanner.Stop(context.Background()))
 	require.Equal(t, int32(1), callCount.Load())
 }

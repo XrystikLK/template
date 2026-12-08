@@ -105,14 +105,29 @@ func (s *Scanner) scan(ctx context.Context) {
 	}
 }
 
-func (s *Scanner) Stop(ctx context.Context) {
+func (s *Scanner) Stop(ctx context.Context) error {
 	s.ticker.Stop()
 	if s.cancel == nil {
-		return
+		return nil
 	}
 	s.cancel()
+	if s.done == nil {
+		return nil
+	}
 	select {
 	case <-s.done:
+		return nil
+	default:
+	}
+	select {
+	case <-s.done:
+		return nil
 	case <-ctx.Done():
+		select {
+		case <-s.done:
+			return nil
+		default:
+			return ctx.Err()
+		}
 	}
 }
