@@ -204,3 +204,14 @@ func TestProcessor_MissingIssuedAtSentToDLQ(t *testing.T) {
 	proc := tripcommands.NewProcessor(creator, dlq, nil, nil, m)
 	require.NoError(t, proc.Process(context.Background(), rec))
 }
+
+func TestNewConsumer_Validation(t *testing.T) {
+	_, err := tripcommands.NewConsumer(context.Background(), nil, "g", "t", 5, 10, nil, nil, nil)
+	require.Error(t, err)
+
+	_, err = tripcommands.NewConsumer(context.Background(), []string{"localhost:9092"}, "g", "t", 0, 10, nil, nil, nil)
+	require.Error(t, err)
+
+	_, err = tripcommands.NewConsumer(context.Background(), []string{"localhost:9092"}, "g", "t", 5, 0, nil, nil, nil)
+	require.Error(t, err)
+}

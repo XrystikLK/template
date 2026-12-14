@@ -98,12 +98,13 @@ func New(ctx context.Context, cfg *config.Config) (*Container, error) {
 		tel.Metrics,
 	)
 
+	workerCtx := context.WithoutCancel(ctx)
 	var (
 		kafkaProd *kafka.Producer
 		consumer  *tripcommands.Consumer
 	)
 	if len(cfg.BrokerBrokers) > 0 {
-		kafkaProd, err = kafka.NewProducer(cfg.BrokerBrokers, cfg.TripEventsTopic, cfg.TripCommandsDLQTopic, tel.Tracer, tel.Metrics)
+		kafkaProd, err = kafka.NewProducer(cfg.BrokerBrokers, cfg.TripEventsTopic, cfg.TripCommandsDLQTopic, cfg.BrokerPublishTimeout, tel.Tracer, tel.Metrics)
 		if err != nil {
 			_ = pushGateway.Close()
 			pool.Close()
@@ -113,7 +114,17 @@ func New(ctx context.Context, cfg *config.Config) (*Container, error) {
 
 		cmdCreateUseCase := cmdCreateUC.New(tripRepo, txManager, logger, tel.Metrics)
 		processor := tripcommands.NewProcessor(cmdCreateUseCase, kafkaProd, tel.Tracer, logger, tel.Metrics)
-		consumer, err = tripcommands.NewConsumer(cfg.BrokerBrokers, cfg.ConsumerGroup, cfg.TripCommandsTopic, processor, logger, tel.Metrics)
+		consumer, err = tripcommands.NewConsumer(
+			workerCtx,
+			cfg.BrokerBrokers,
+			cfg.ConsumerGroup,
+			cfg.TripCommandsTopic,
+			cfg.BrokerCommitTimeout,
+			cfg.BrokerLagPollInterval,
+			processor,
+			logger,
+			tel.Metrics,
+		)
 		if err != nil {
 			kafkaProd.Close()
 			_ = pushGateway.Close()
@@ -201,7 +212,7 @@ func New(ctx context.Context, cfg *config.Config) (*Container, error) {
 		commandsConsumer: consumerIface,
 		kafkaProducer:    producerIface,
 		positionHub:      positionHub,
-		workerCtx:        context.WithoutCancel(ctx),
+		workerCtx:        workerCtx,
 		pushClient:       pushGateway,
 	}, nil
 }
@@ -235,9 +246,12 @@ func (c *Container) Start() error {
 }
 
 func (c *Container) Shutdown(ctx context.Context) error {
+	var shutdownErr error
+
 	serverErr := c.server.Shutdown(ctx)
 	if serverErr != nil {
 		_ = c.server.Close()
+		shutdownErr = errors.Join(shutdownErr, serverErr)
 	}
 
 	if c.positionHub != nil {
@@ -259,25 +273,22 @@ func (c *Container) Shutdown(ctx context.Context) error {
 		}
 	}
 
-	var bgErr error
 	if c.positionsWorker != nil {
 		if workerErr := c.positionsWorker.Shutdown(ctx); workerErr != nil {
-			bgErr = errors.Join(bgErr, workerErr)
+			shutdownErr = errors.Join(shutdownErr, workerErr)
 		}
 	}
 
 	if c.commandsConsumer != nil {
 		if consumerErr := c.commandsConsumer.Shutdown(ctx); consumerErr != nil {
-			bgErr = errors.Join(bgErr, consumerErr)
+			shutdownErr = errors.Join(shutdownErr, consumerErr)
 		}
 	}
 
-	if bgErr != nil {
-		return errors.Join(serverErr, bgErr)
-	}
-
 	if c.pushClient != nil {
-		_ = c.pushClient.Close()
+		if pushErr := c.pushClient.Close(); pushErr != nil {
+			shutdownErr = errors.Join(shutdownErr, pushErr)
+		}
 	}
 
 	if c.kafkaProducer != nil {
@@ -285,7 +296,9 @@ func (c *Container) Shutdown(ctx context.Context) error {
 	}
 
 	if c.telemetry != nil {
-		_ = c.telemetry.Shutdown(ctx)
+		if telErr := c.telemetry.Shutdown(ctx); telErr != nil {
+			shutdownErr = errors.Join(shutdownErr, telErr)
+		}
 	}
 
 	if c.pool != nil {
@@ -301,8 +314,8 @@ func (c *Container) Shutdown(ctx context.Context) error {
 		}
 	}
 
-	if serverErr != nil {
-		return serverErr
+	if shutdownErr != nil {
+		return shutdownErr
 	}
 	return ctx.Err()
 }

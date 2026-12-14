@@ -1,13 +1,16 @@
 package watch
 
 import (
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
 
 	domainTrip "github.com/XrystikLK/template/internal/domain/trip"
 	tripv1 "github.com/XrystikLK/template/internal/generated/trip/v1"
 	"github.com/XrystikLK/template/internal/grpc/convert"
 	"github.com/XrystikLK/template/internal/grpc/domainerror"
 	"github.com/XrystikLK/template/internal/model"
+	streamPositions "github.com/XrystikLK/template/internal/stream/positions"
 )
 
 type Handler struct {
@@ -33,7 +36,7 @@ func (h *Handler) Handle(req *tripv1.WatchTripPositionsRequest, stream tripv1.Tr
 		return domainerror.FromError(ctx, err)
 	}
 
-	ch, unsubscribe := h.subscriber.Subscribe(tripID)
+	sub, unsubscribe := h.subscriber.Subscribe(tripID)
 	defer unsubscribe()
 
 	trip, err := h.tripGetter.Execute(ctx, tripID)
@@ -53,8 +56,11 @@ func (h *Handler) Handle(req *tripv1.WatchTripPositionsRequest, stream tripv1.Tr
 		select {
 		case <-ctx.Done():
 			return nil
-		case pos, ok := <-ch:
+		case pos, ok := <-sub.Positions():
 			if !ok {
+				if sub.CloseReason() == streamPositions.CloseReasonSlowClient {
+					return status.Error(codes.ResourceExhausted, "position stream buffer overflow, resubscribe")
+				}
 				return nil
 			}
 			if err := stream.Send(convert.PositionToProto(&pos)); err != nil {

@@ -70,7 +70,7 @@ func New(target string, timeout time.Duration, tracer trace.Tracer, m metrics, o
 		return nil, errors.New("push service gRPC address cannot be empty")
 	}
 	if timeout <= 0 {
-		timeout = time.Second
+		return nil, errors.New("push service request timeout must be positive")
 	}
 
 	dialOpts := make([]grpc.DialOption, 0, 1+len(opts))
@@ -154,14 +154,14 @@ func (c *Client) RequestPosition(ctx context.Context, driverID, tripID uuid.UUID
 func mapGRPCError(code codes.Code, err error) error {
 	switch code {
 	case codes.Unavailable:
-		return fmt.Errorf("%w (grpc_code=%s): %v", ErrUnavailable, code.String(), err)
+		return fmt.Errorf("%w (grpc_code=%s): %w", ErrUnavailable, code.String(), err)
 	case codes.DeadlineExceeded:
-		return fmt.Errorf("%w (grpc_code=%s): %v", ErrDeadlineExceeded, code.String(), err)
+		return fmt.Errorf("%w (grpc_code=%s): %w", ErrDeadlineExceeded, code.String(), err)
 	case codes.ResourceExhausted:
-		return fmt.Errorf("%w (grpc_code=%s): %v", ErrResourceExhausted, code.String(), err)
+		return fmt.Errorf("%w (grpc_code=%s): %w", ErrResourceExhausted, code.String(), err)
 	case codes.InvalidArgument:
-		return fmt.Errorf("%w (grpc_code=%s): %v", ErrClient, code.String(), err)
+		return fmt.Errorf("%w (grpc_code=%s): %w", ErrClient, code.String(), err)
 	default:
-		return fmt.Errorf("%w (grpc_code=%s): %v", ErrUnexpected, code.String(), err)
+		return fmt.Errorf("%w (grpc_code=%s): %w", ErrUnexpected, code.String(), err)
 	}
 }

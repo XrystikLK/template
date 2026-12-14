@@ -10,11 +10,45 @@ import (
 
 const defaultBufferSize = 32
 
+type CloseReason int
+
+const (
+	CloseReasonNone CloseReason = iota
+	CloseReasonTripFinished
+	CloseReasonSlowClient
+	CloseReasonHubClosed
+	CloseReasonUnsubscribed
+)
+
+type Subscription struct {
+	ch     chan model.Position
+	mu     sync.Mutex
+	reason CloseReason
+}
+
+func (s *Subscription) Positions() <-chan model.Position {
+	return s.ch
+}
+
+func (s *Subscription) CloseReason() CloseReason {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.reason
+}
+
+func (s *Subscription) setReason(r CloseReason) {
+	s.mu.Lock()
+	if s.reason == CloseReasonNone {
+		s.reason = r
+	}
+	s.mu.Unlock()
+}
+
 type Hub struct {
 	mu         sync.Mutex
 	bufferSize int
 	closed     bool
-	subs       map[uuid.UUID]map[chan model.Position]struct{}
+	subs       map[uuid.UUID]map[*Subscription]struct{}
 }
 
 func NewHub(bufferSize int) *Hub {
@@ -23,34 +57,38 @@ func NewHub(bufferSize int) *Hub {
 	}
 	return &Hub{
 		bufferSize: bufferSize,
-		subs:       make(map[uuid.UUID]map[chan model.Position]struct{}),
+		subs:       make(map[uuid.UUID]map[*Subscription]struct{}),
 	}
 }
 
-func (h *Hub) Subscribe(tripID uuid.UUID) (<-chan model.Position, func()) {
+func (h *Hub) Subscribe(tripID uuid.UUID) (*Subscription, func()) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
-	ch := make(chan model.Position, h.bufferSize)
+	sub := &Subscription{
+		ch: make(chan model.Position, h.bufferSize),
+	}
 	if h.closed {
-		close(ch)
-		return ch, func() {}
+		sub.setReason(CloseReasonHubClosed)
+		close(sub.ch)
+		return sub, func() {}
 	}
 
 	tripSubs, ok := h.subs[tripID]
 	if !ok {
-		tripSubs = make(map[chan model.Position]struct{})
+		tripSubs = make(map[*Subscription]struct{})
 		h.subs[tripID] = tripSubs
 	}
-	tripSubs[ch] = struct{}{}
+	tripSubs[sub] = struct{}{}
 
 	unsubscribe := func() {
 		h.mu.Lock()
 		defer h.mu.Unlock()
 		if subs, exists := h.subs[tripID]; exists {
-			if _, stillPresent := subs[ch]; stillPresent {
-				delete(subs, ch)
-				close(ch)
+			if _, stillPresent := subs[sub]; stillPresent {
+				sub.setReason(CloseReasonUnsubscribed)
+				delete(subs, sub)
+				close(sub.ch)
 			}
 			if len(subs) == 0 {
 				delete(h.subs, tripID)
@@ -58,7 +96,7 @@ func (h *Hub) Subscribe(tripID uuid.UUID) (<-chan model.Position, func()) {
 		}
 	}
 
-	return ch, unsubscribe
+	return sub, unsubscribe
 }
 
 func (h *Hub) Publish(pos model.Position) {
@@ -74,12 +112,13 @@ func (h *Hub) Publish(pos model.Position) {
 		return
 	}
 
-	for ch := range subs {
+	for sub := range subs {
 		select {
-		case ch <- pos:
+		case sub.ch <- pos:
 		default:
-			delete(subs, ch)
-			close(ch)
+			sub.setReason(CloseReasonSlowClient)
+			delete(subs, sub)
+			close(sub.ch)
 		}
 	}
 	if len(subs) == 0 {
@@ -95,8 +134,9 @@ func (h *Hub) CloseTrip(tripID uuid.UUID) {
 	if !ok {
 		return
 	}
-	for ch := range subs {
-		close(ch)
+	for sub := range subs {
+		sub.setReason(CloseReasonTripFinished)
+		close(sub.ch)
 	}
 	delete(h.subs, tripID)
 }
@@ -110,8 +150,9 @@ func (h *Hub) Close() {
 	}
 	h.closed = true
 	for tripID, subs := range h.subs {
-		for ch := range subs {
-			close(ch)
+		for sub := range subs {
+			sub.setReason(CloseReasonHubClosed)
+			close(sub.ch)
 		}
 		delete(h.subs, tripID)
 	}

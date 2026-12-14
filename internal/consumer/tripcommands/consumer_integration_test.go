@@ -41,13 +41,13 @@ func TestConsumer_Integration_CreatesTripFromKafkaTopic(t *testing.T) {
 	txMgr := transaction.NewManager(pool)
 	uc := cmdCreate.New(repo, txMgr, nil, nil)
 
-	dlqProd, err := kafka.NewProducer(brokers, "trip.events.v1", "trip.commands.v1.dlq", nil, nil)
+	dlqProd, err := kafka.NewProducer(brokers, "trip.events.v1", "trip.commands.v1.dlq", time.Second, nil, nil)
 	require.NoError(t, err)
 	defer dlqProd.Close()
 
 	proc := tripcommands.NewProcessor(uc, dlqProd, nil, nil, nil)
 	group := "trip-service-it-" + uuid.NewString()[:8]
-	consumer, err := tripcommands.NewConsumer(brokers, group, testCommandsTopic, proc, nil, nil)
+	consumer, err := tripcommands.NewConsumer(ctx, brokers, group, testCommandsTopic, 5*time.Second, 10*time.Second, proc, nil, nil)
 	require.NoError(t, err)
 	consumer.Start(ctx)
 	defer func() {

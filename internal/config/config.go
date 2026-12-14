@@ -39,16 +39,18 @@ type Config struct {
 	PositionWorkers       int
 	PositionScanBatchSize int
 	PositionQueueSize     int
-	PushHTTPURL           string
 	PushGRPCAddr          string
 	PushRequestTimeout    time.Duration
 
-	GRPCAddr             string
-	BrokerBrokers        []string
-	TripEventsTopic      string
-	TripCommandsTopic    string
-	TripCommandsDLQTopic string
-	ConsumerGroup        string
+	GRPCAddr              string
+	BrokerBrokers         []string
+	BrokerPublishTimeout  time.Duration
+	BrokerCommitTimeout   time.Duration
+	BrokerLagPollInterval time.Duration
+	TripEventsTopic       string
+	TripCommandsTopic     string
+	TripCommandsDLQTopic  string
+	ConsumerGroup         string
 }
 
 func Load() (*Config, error) {
@@ -159,7 +161,6 @@ func Load() (*Config, error) {
 		return nil, err
 	}
 
-	pushURL := envOrDefault("PUSH_HTTP_URL", "http://localhost:8090")
 	pushGRPCAddr := envOrDefault("PUSH_GRPC_ADDR", "localhost:9090")
 
 	pushTimeout, err := parseDurationEnv("PUSH_REQUEST_TIMEOUT", "1s")
@@ -171,6 +172,18 @@ func Load() (*Config, error) {
 	brokers := parseCSVEnv("BROKER_BROKERS")
 	if len(brokers) == 0 {
 		return nil, fmt.Errorf("переменная BROKER_BROKERS обязательна, но не задана")
+	}
+	brokerPublishTimeout, err := parseDurationEnv("BROKER_PUBLISH_TIMEOUT", "1s")
+	if err != nil {
+		return nil, err
+	}
+	brokerCommitTimeout, err := parseDurationEnv("BROKER_COMMIT_TIMEOUT", "5s")
+	if err != nil {
+		return nil, err
+	}
+	brokerLagPollInterval, err := parseDurationEnv("BROKER_LAG_POLL_INTERVAL", "10s")
+	if err != nil {
+		return nil, err
 	}
 	tripEventsTopic := envOrDefault("TRIP_EVENTS_TOPIC", "trip.events.v1")
 	tripCommandsTopic := envOrDefault("TRIP_COMMANDS_TOPIC", "trip.commands.v1")
@@ -202,11 +215,13 @@ func Load() (*Config, error) {
 		PositionWorkers:          int(workers),
 		PositionScanBatchSize:    int(batchSize),
 		PositionQueueSize:        int(queueSize),
-		PushHTTPURL:              pushURL,
 		PushGRPCAddr:             pushGRPCAddr,
 		PushRequestTimeout:       pushTimeout,
 		GRPCAddr:                 grpcAddr,
 		BrokerBrokers:            brokers,
+		BrokerPublishTimeout:     brokerPublishTimeout,
+		BrokerCommitTimeout:      brokerCommitTimeout,
+		BrokerLagPollInterval:    brokerLagPollInterval,
 		TripEventsTopic:          tripEventsTopic,
 		TripCommandsTopic:        tripCommandsTopic,
 		TripCommandsDLQTopic:     tripCommandsDLQTopic,

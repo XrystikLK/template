@@ -38,7 +38,7 @@ func TestProducer_PublishTripCompleted(t *testing.T) {
 	m.EXPECT().RecordMessagingPublishDuration(gomock.Any(), gomock.Any(), "trip.events.v1").Times(1)
 	m.EXPECT().IncEventsPublished(gomock.Any(), kafka.EventTypeTripCompleted, "ok").Times(1)
 
-	p := kafka.NewProducerWithSender(sender, "trip.events.v1", "trip.commands.v1.dlq", tp.Tracer("test"), m)
+	p := kafka.NewProducerWithSender(sender, "trip.events.v1", "trip.commands.v1.dlq", time.Second, tp.Tracer("test"), m)
 
 	now := time.Now().UTC()
 	trip := &model.Trip{
@@ -81,8 +81,13 @@ func TestProducer_PublishTripCompleted_Error(t *testing.T) {
 	m.EXPECT().RecordMessagingPublishDuration(gomock.Any(), gomock.Any(), "trip.events.v1").Times(1)
 	m.EXPECT().IncEventsPublished(gomock.Any(), kafka.EventTypeTripCompleted, "error").Times(1)
 
-	p := kafka.NewProducerWithSender(sender, "trip.events.v1", "trip.commands.v1.dlq", nil, m)
+	p := kafka.NewProducerWithSender(sender, "trip.events.v1", "trip.commands.v1.dlq", time.Second, nil, m)
 	err := p.PublishTripCompleted(context.Background(), &model.Trip{ID: uuid.New()})
+	require.Error(t, err)
+}
+
+func TestNewProducer_InvalidTimeout(t *testing.T) {
+	_, err := kafka.NewProducer([]string{"localhost:9092"}, "trip.events.v1", "trip.commands.v1.dlq", 0, nil, nil)
 	require.Error(t, err)
 }
 
@@ -100,7 +105,7 @@ func TestProducer_PublishDLQ(t *testing.T) {
 	})
 	m.EXPECT().RecordMessagingPublishDuration(gomock.Any(), gomock.Any(), "trip.commands.v1.dlq").Times(1)
 
-	p := kafka.NewProducerWithSender(sender, "trip.events.v1", "trip.commands.v1.dlq", nil, m)
+	p := kafka.NewProducerWithSender(sender, "trip.events.v1", "trip.commands.v1.dlq", time.Second, nil, m)
 	orig := &kgo.Record{
 		Topic:     "trip.commands.v1",
 		Partition: 2,

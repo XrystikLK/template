@@ -242,7 +242,7 @@ func TestWatchTripPositions_SlowClientDisconnectedWithoutBlockingFast(t *testing
 	require.Equal(t, int64(3), pos3.GetId())
 
 	close(releaseSlowSend)
-	require.NoError(t, <-slowDone)
+	require.Equal(t, codes.ResourceExhausted, status.Code(<-slowDone))
 
 	hub.CloseTrip(tripID)
 	_, err = fastStream.Recv()

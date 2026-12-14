@@ -81,6 +81,12 @@ func startBufconnServer(t *testing.T, srv *fakePushServer) *push.Client {
 func TestNewValidation(t *testing.T) {
 	_, err := push.New("", time.Second, nil, nil)
 	require.Error(t, err)
+
+	_, err = push.New("localhost:9090", 0, nil, nil)
+	require.Error(t, err)
+
+	_, err = push.New("localhost:9090", -time.Second, nil, nil)
+	require.Error(t, err)
 }
 
 func TestClient_RequestPosition_SuccessAndTracePropagation(t *testing.T) {

@@ -14,6 +14,7 @@ import (
 	reflect "reflect"
 
 	model "github.com/XrystikLK/template/internal/model"
+	positions "github.com/XrystikLK/template/internal/stream/positions"
 	uuid "github.com/google/uuid"
 	gomock "go.uber.org/mock/gomock"
 )
@@ -82,10 +83,10 @@ func (m *MockpositionSubscriber) EXPECT() *MockpositionSubscriberMockRecorder {
 }
 
 // Subscribe mocks base method.
-func (m *MockpositionSubscriber) Subscribe(tripID uuid.UUID) (<-chan model.Position, func()) {
+func (m *MockpositionSubscriber) Subscribe(tripID uuid.UUID) (*positions.Subscription, func()) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "Subscribe", tripID)
-	ret0, _ := ret[0].(<-chan model.Position)
+	ret0, _ := ret[0].(*positions.Subscription)
 	ret1, _ := ret[1].(func())
 	return ret0, ret1
 }

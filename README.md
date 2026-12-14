@@ -51,11 +51,13 @@ make run
 | `POSITION_STALE_AFTER` | `60s` | Порог отсутствия координат для отправки пуша |
 | `POSITION_WORKERS` | `4` | Количество воркеров в пуле |
 | `POSITION_QUEUE_SIZE` | `100` | Емкость очереди задач опроса |
-| `PUSH_HTTP_URL` | `http://localhost:8090` | URL сервиса отправки пуш-уведомлений (HTTP, устарел в ЛР-4) |
 | `PUSH_GRPC_ADDR` | `localhost:9090` | Адрес gRPC-сервера Push Service |
 | `PUSH_REQUEST_TIMEOUT` | `1s` | Таймаут запроса к Push Service |
 | `GRPC_ADDR` | `:9091` | Адрес и порт gRPC-сервера TripService |
 | `BROKER_BROKERS` | обязательная | Список брокеров Kafka/Redpanda через запятую |
+| `BROKER_PUBLISH_TIMEOUT` | `1s` | Таймаут публикации сообщения в Kafka |
+| `BROKER_COMMIT_TIMEOUT` | `5s` | Таймаут коммита оффсета и опроса лага в Kafka |
+| `BROKER_LAG_POLL_INTERVAL` | `10s` | Интервал опроса лага consumer-группы |
 | `TRIP_EVENTS_TOPIC` | `trip.events.v1` | Топик публикации событий `TripCompletedEvent` |
 | `TRIP_COMMANDS_TOPIC` | `trip.commands.v1` | Топик входящих команд `CreateTripCommand` |
 | `TRIP_COMMANDS_DLQ_TOPIC` | `trip.commands.v1.dlq` | Топик DLQ для необработанных команд |
@@ -212,8 +214,8 @@ RETURNING id, user_id, driver_id, start_latitude, start_longitude, end_latitude,
 | `POSITION_STALE_AFTER` | `60s` | Порог времени молчания координаты для признания поездки устаревшей |
 | `POSITION_WORKERS` | `4` | Количество горутин в пуле воркеров |
 | `POSITION_QUEUE_SIZE` | `100` | Максимальная емкость буфера очереди задач |
-| `PUSH_HTTP_URL` | `http://localhost:8090` | Базовый URL внешнего сервиса Push Service |
-| `PUSH_REQUEST_TIMEOUT` | `1s` | Таймаут на выполнение одного HTTP-запроса к Push Service |
+| `PUSH_GRPC_ADDR` | `localhost:9090` | Адрес gRPC-сервера внешнего сервиса Push Service |
+| `PUSH_REQUEST_TIMEOUT` | `1s` | Таймаут на выполнение одного запроса к Push Service |
 
 ### Поведение при исчерпании очереди
 

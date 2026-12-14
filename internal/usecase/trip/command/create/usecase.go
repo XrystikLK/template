@@ -9,6 +9,7 @@ import (
 
 	domainTrip "github.com/XrystikLK/template/internal/domain/trip"
 	"github.com/XrystikLK/template/internal/model"
+	createUC "github.com/XrystikLK/template/internal/usecase/trip/create"
 )
 
 var ErrDuplicateCommand = errors.New("command already processed")
@@ -44,29 +45,15 @@ func (uc *UseCase) Execute(ctx context.Context, cmd Command) (*model.Trip, error
 	}
 
 	now := time.Now().UTC()
-	domainEntity, err := domainTrip.New(
-		cmd.UserID,
-		cmd.DriverID,
-		domainTrip.Coordinates{Latitude: cmd.StartPoint.Latitude, Longitude: cmd.StartPoint.Longitude},
-		domainTrip.Coordinates{Latitude: cmd.EndPoint.Latitude, Longitude: cmd.EndPoint.Longitude},
-		cmd.Price,
-		now,
-	)
-	if err != nil {
-		return nil, err
-	}
-
-	tripModel := model.Trip{
-		ID:         domainEntity.ID,
-		UserID:     domainEntity.UserID,
-		DriverID:   domainEntity.DriverID,
+	tripModel, err := createUC.BuildTrip(createUC.Request{
+		UserID:     cmd.UserID,
+		DriverID:   cmd.DriverID,
 		StartPoint: cmd.StartPoint,
 		EndPoint:   cmd.EndPoint,
-		Price:      domainEntity.Price,
-		Status:     model.Status(domainEntity.Status),
-		StartedAt:  domainEntity.StartedAt,
-		CreatedAt:  domainEntity.CreatedAt,
-		UpdatedAt:  domainEntity.UpdatedAt,
+		Price:      cmd.Price,
+	}, now)
+	if err != nil {
+		return nil, err
 	}
 
 	err = uc.txManager.Do(ctx, func(txCtx context.Context) error {

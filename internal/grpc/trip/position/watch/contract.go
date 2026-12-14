@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/XrystikLK/template/internal/model"
+	streamPositions "github.com/XrystikLK/template/internal/stream/positions"
 )
 
 type (
@@ -16,6 +17,6 @@ type (
 	}
 
 	positionSubscriber interface {
-		Subscribe(tripID uuid.UUID) (<-chan model.Position, func())
+		Subscribe(tripID uuid.UUID) (*streamPositions.Subscription, func())
 	}
 )

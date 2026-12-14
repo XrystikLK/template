@@ -18,10 +18,7 @@ import (
 	"github.com/XrystikLK/template/internal/model"
 )
 
-const (
-	EventTypeTripCompleted = "trip.completed"
-	defaultProduceTimeout  = 5 * time.Second
-)
+const EventTypeTripCompleted = "trip.completed"
 
 type TripCompletedEvent struct {
 	EventID    string    `json:"event_id"`
@@ -36,40 +33,47 @@ type TripCompletedEvent struct {
 }
 
 type Producer struct {
-	sender      RecordSender
-	eventsTopic string
-	dlqTopic    string
-	tracer      trace.Tracer
-	metrics     Metrics
+	sender         RecordSender
+	eventsTopic    string
+	dlqTopic       string
+	publishTimeout time.Duration
+	tracer         trace.Tracer
+	metrics        Metrics
 }
 
-func NewProducer(brokers []string, eventsTopic, dlqTopic string, tracer trace.Tracer, m Metrics) (*Producer, error) {
+func NewProducer(brokers []string, eventsTopic, dlqTopic string, publishTimeout time.Duration, tracer trace.Tracer, m Metrics) (*Producer, error) {
 	if len(brokers) == 0 {
 		return nil, errors.New("kafka brokers list cannot be empty")
+	}
+	if publishTimeout <= 0 {
+		return nil, errors.New("kafka publish timeout must be positive")
 	}
 	client, err := kgo.NewClient(
 		kgo.SeedBrokers(brokers...),
 		kgo.RequiredAcks(kgo.AllISRAcks()),
+		kgo.RecordDeliveryTimeout(publishTimeout),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create kafka producer client: %w", err)
 	}
 	return &Producer{
-		sender:      client,
-		eventsTopic: eventsTopic,
-		dlqTopic:    dlqTopic,
-		tracer:      tracer,
-		metrics:     m,
+		sender:         client,
+		eventsTopic:    eventsTopic,
+		dlqTopic:       dlqTopic,
+		publishTimeout: publishTimeout,
+		tracer:         tracer,
+		metrics:        m,
 	}, nil
 }
 
-func NewProducerWithSender(sender RecordSender, eventsTopic, dlqTopic string, tracer trace.Tracer, m Metrics) *Producer {
+func NewProducerWithSender(sender RecordSender, eventsTopic, dlqTopic string, publishTimeout time.Duration, tracer trace.Tracer, m Metrics) *Producer {
 	return &Producer{
-		sender:      sender,
-		eventsTopic: eventsTopic,
-		dlqTopic:    dlqTopic,
-		tracer:      tracer,
-		metrics:     m,
+		sender:         sender,
+		eventsTopic:    eventsTopic,
+		dlqTopic:       dlqTopic,
+		publishTimeout: publishTimeout,
+		tracer:         tracer,
+		metrics:        m,
 	}
 }
 
@@ -84,7 +88,7 @@ func (p *Producer) PublishTripCompleted(ctx context.Context, trip *model.Trip) e
 		return errors.New("trip cannot be nil")
 	}
 
-	pubCtx, cancel := context.WithTimeout(ctx, defaultProduceTimeout)
+	pubCtx, cancel := context.WithTimeout(ctx, p.publishTimeout)
 	defer cancel()
 
 	var span trace.Span
@@ -168,7 +172,7 @@ func (p *Producer) recordPublishError(ctx context.Context, span trace.Span, err 
 }
 
 func (p *Producer) PublishDLQ(ctx context.Context, original *kgo.Record, reason string, procErr error) error {
-	pubCtx, cancel := context.WithTimeout(ctx, defaultProduceTimeout)
+	pubCtx, cancel := context.WithTimeout(ctx, p.publishTimeout)
 	defer cancel()
 
 	var span trace.Span

@@ -20,7 +20,6 @@ func TestContainer_Shutdown_RespectsContextDeadline(t *testing.T) {
 		HTTPReadTimeout: time.Second,
 		ShutdownTimeout: 50 * time.Millisecond,
 		LogLevel:        "info",
-		PushHTTPURL:     "http://localhost:8090",
 		PushGRPCAddr:    "localhost:9090",
 	}
 
@@ -63,7 +62,7 @@ func TestContainer_Shutdown_ClosesDependenciesAfterWorkersExit(t *testing.T) {
 	require.NoError(t, err)
 }
 
-func TestContainer_Shutdown_SkipsDependenciesWhenWorkersTimeOut(t *testing.T) {
+func TestContainer_Shutdown_ClosesDependenciesEvenWhenWorkersTimeOut(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
 
@@ -76,6 +75,9 @@ func TestContainer_Shutdown_SkipsDependenciesWhenWorkersTimeOut(t *testing.T) {
 	gomock.InOrder(
 		grpcSrv.EXPECT().GracefulStop(),
 		worker.EXPECT().Shutdown(gomock.Any()).Return(context.DeadlineExceeded),
+		push.EXPECT().Close().Return(nil),
+		tel.EXPECT().Shutdown(gomock.Any()).Return(nil),
+		pool.EXPECT().Close(),
 	)
 
 	app := container.NewForTest(&http.Server{ReadHeaderTimeout: time.Second}, grpcSrv, pool, tel, worker, push)
@@ -87,7 +89,7 @@ func TestContainer_Shutdown_SkipsDependenciesWhenWorkersTimeOut(t *testing.T) {
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 }
 
-func TestContainer_Shutdown_StopsConsumerEvenWhenPositionsWorkerFails(t *testing.T) {
+func TestContainer_Shutdown_StopsConsumerAndClosesDepsWhenPositionsWorkerFails(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
 
@@ -102,6 +104,9 @@ func TestContainer_Shutdown_StopsConsumerEvenWhenPositionsWorkerFails(t *testing
 		grpcSrv.EXPECT().GracefulStop(),
 		worker.EXPECT().Shutdown(gomock.Any()).Return(context.DeadlineExceeded),
 		consumer.EXPECT().Shutdown(gomock.Any()).Return(nil),
+		push.EXPECT().Close().Return(nil),
+		tel.EXPECT().Shutdown(gomock.Any()).Return(nil),
+		pool.EXPECT().Close(),
 	)
 
 	app := container.NewForTestWithConsumer(&http.Server{ReadHeaderTimeout: time.Second}, grpcSrv, pool, tel, worker, consumer, push)

@@ -21,9 +21,9 @@ func TestHub_MultipleSubscribersReceiveAllPositions(t *testing.T) {
 	defer hub.Close()
 
 	tripID := uuid.New()
-	ch1, unsub1 := hub.Subscribe(tripID)
+	sub1, unsub1 := hub.Subscribe(tripID)
 	defer unsub1()
-	ch2, unsub2 := hub.Subscribe(tripID)
+	sub2, unsub2 := hub.Subscribe(tripID)
 	defer unsub2()
 
 	pos := model.Position{
@@ -34,11 +34,11 @@ func TestHub_MultipleSubscribersReceiveAllPositions(t *testing.T) {
 	}
 	hub.Publish(pos)
 
-	got1, ok1 := <-ch1
+	got1, ok1 := <-sub1.Positions()
 	require.True(t, ok1)
 	require.Equal(t, pos.ID, got1.ID)
 
-	got2, ok2 := <-ch2
+	got2, ok2 := <-sub2.Positions()
 	require.True(t, ok2)
 	require.Equal(t, pos.ID, got2.ID)
 }
@@ -49,18 +49,19 @@ func TestHub_CloseTripClosesSubscribers(t *testing.T) {
 
 	tripID := uuid.New()
 	otherTripID := uuid.New()
-	ch, unsub := hub.Subscribe(tripID)
+	sub, unsub := hub.Subscribe(tripID)
 	defer unsub()
-	otherCh, unsubOther := hub.Subscribe(otherTripID)
+	otherSub, unsubOther := hub.Subscribe(otherTripID)
 	defer unsubOther()
 
 	hub.CloseTrip(tripID)
 
-	_, ok := <-ch
+	_, ok := <-sub.Positions()
 	require.False(t, ok)
+	require.Equal(t, positions.CloseReasonTripFinished, sub.CloseReason())
 
 	hub.Publish(model.Position{ID: 7, TripID: otherTripID})
-	got, ok := <-otherCh
+	got, ok := <-otherSub.Positions()
 	require.True(t, ok)
 	require.Equal(t, int64(7), got.ID)
 }
@@ -70,38 +71,41 @@ func TestHub_SlowSubscriberDisconnectedWithoutBlockingFast(t *testing.T) {
 	defer hub.Close()
 
 	tripID := uuid.New()
-	slowCh, unsubSlow := hub.Subscribe(tripID)
+	slowSub, unsubSlow := hub.Subscribe(tripID)
 	defer unsubSlow()
-	fastCh, unsubFast := hub.Subscribe(tripID)
+	fastSub, unsubFast := hub.Subscribe(tripID)
 	defer unsubFast()
 
 	hub.Publish(model.Position{ID: 1, TripID: tripID})
-	gotFast1 := <-fastCh
+	gotFast1 := <-fastSub.Positions()
 	require.Equal(t, int64(1), gotFast1.ID)
 
 	hub.Publish(model.Position{ID: 2, TripID: tripID})
-	gotFast2 := <-fastCh
+	gotFast2 := <-fastSub.Positions()
 	require.Equal(t, int64(2), gotFast2.ID)
 
-	gotSlow1, ok := <-slowCh
+	gotSlow1, ok := <-slowSub.Positions()
 	require.True(t, ok)
 	require.Equal(t, int64(1), gotSlow1.ID)
-	_, ok = <-slowCh
+	_, ok = <-slowSub.Positions()
 	require.False(t, ok)
+	require.Equal(t, positions.CloseReasonSlowClient, slowSub.CloseReason())
 }
 
 func TestHub_ClosePreventsNewSubscriptions(t *testing.T) {
 	hub := positions.NewHub(2)
 	tripID := uuid.New()
-	ch, unsub := hub.Subscribe(tripID)
+	sub, unsub := hub.Subscribe(tripID)
 	defer unsub()
 
 	hub.Close()
-	_, ok := <-ch
+	_, ok := <-sub.Positions()
 	require.False(t, ok)
+	require.Equal(t, positions.CloseReasonHubClosed, sub.CloseReason())
 
-	chAfter, unsubAfter := hub.Subscribe(tripID)
+	subAfter, unsubAfter := hub.Subscribe(tripID)
 	defer unsubAfter()
-	_, ok = <-chAfter
+	_, ok = <-subAfter.Positions()
 	require.False(t, ok)
+	require.Equal(t, positions.CloseReasonHubClosed, subAfter.CloseReason())
 }
