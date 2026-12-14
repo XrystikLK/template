@@ -52,6 +52,12 @@ linters:
               desc: домен не строит SQL
             - pkg: go.opentelemetry.io/otel
               desc: домен не знает про телеметрию
+            - pkg: google.golang.org/grpc
+              desc: домен не знает про gRPC
+            - pkg: google.golang.org/protobuf
+              desc: домен не знает про protobuf
+            - pkg: github.com/XrystikLK/template/internal/generated
+              desc: домен не зависит от сгенерированных типов
         usecase:
           files:
             - "**/internal/usecase/**"
@@ -64,9 +70,23 @@ linters:
               desc: usecase работает через интерфейсы, а не через драйвер бд
             - pkg: github.com/Masterminds/squirrel
               desc: usecase не строит SQL
+            - pkg: google.golang.org/grpc
+              desc: usecase не знает про gRPC
+            - pkg: google.golang.org/protobuf
+              desc: usecase не знает про protobuf
+            - pkg: github.com/XrystikLK/template/internal/generated
+              desc: usecase не зависит от сгенерированных типов
         http:
           files:
             - "**/internal/http/**"
+          deny:
+            - pkg: github.com/XrystikLK/template/internal/repository
+              desc: транспорт не знает про репозитории
+            - pkg: github.com/XrystikLK/template/internal/infra
+              desc: транспорт не знает про инфраструктуру
+        grpc:
+          files:
+            - "**/internal/grpc/**"
           deny:
             - pkg: github.com/XrystikLK/template/internal/repository
               desc: транспорт не знает про репозитории

@@ -34,9 +34,7 @@ func New(repo tripRepository, txManager txManager, logger logger, metrics metric
 	}
 }
 
-func (uc *UseCase) Execute(ctx context.Context, req Request) (*model.Trip, error) {
-	now := time.Now().UTC()
-
+func BuildTrip(req Request, now time.Time) (model.Trip, error) {
 	domainEntity, err := domainTrip.New(
 		req.UserID,
 		req.DriverID,
@@ -46,10 +44,10 @@ func (uc *UseCase) Execute(ctx context.Context, req Request) (*model.Trip, error
 		now,
 	)
 	if err != nil {
-		return nil, err
+		return model.Trip{}, err
 	}
 
-	tripModel := model.Trip{
+	return model.Trip{
 		ID:         domainEntity.ID,
 		UserID:     domainEntity.UserID,
 		DriverID:   domainEntity.DriverID,
@@ -60,6 +58,15 @@ func (uc *UseCase) Execute(ctx context.Context, req Request) (*model.Trip, error
 		StartedAt:  domainEntity.StartedAt,
 		CreatedAt:  domainEntity.CreatedAt,
 		UpdatedAt:  domainEntity.UpdatedAt,
+	}, nil
+}
+
+func (uc *UseCase) Execute(ctx context.Context, req Request) (*model.Trip, error) {
+	now := time.Now().UTC()
+
+	tripModel, err := BuildTrip(req, now)
+	if err != nil {
+		return nil, err
 	}
 
 	err = uc.txManager.Do(ctx, func(txCtx context.Context) error {

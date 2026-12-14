@@ -11,18 +11,22 @@ import (
 )
 
 type UseCase struct {
-	repo      tripRepository
-	txManager txManager
-	logger    logger
-	metrics   metrics
+	repo         tripRepository
+	txManager    txManager
+	logger       logger
+	metrics      metrics
+	publisher    eventPublisher
+	streamCloser streamCloser
 }
 
-func New(repo tripRepository, txManager txManager, logger logger, metrics metrics) *UseCase {
+func New(repo tripRepository, txManager txManager, logger logger, metrics metrics, publisher eventPublisher, streamCloser streamCloser) *UseCase {
 	return &UseCase{
-		repo:      repo,
-		txManager: txManager,
-		logger:    logger,
-		metrics:   metrics,
+		repo:         repo,
+		txManager:    txManager,
+		logger:       logger,
+		metrics:      metrics,
+		publisher:    publisher,
+		streamCloser: streamCloser,
 	}
 }
 
@@ -78,6 +82,17 @@ func (uc *UseCase) Execute(ctx context.Context, id uuid.UUID) (*model.Trip, erro
 	}
 	if uc.metrics != nil {
 		uc.metrics.IncTripsCompleted(ctx)
+	}
+	if uc.streamCloser != nil {
+		uc.streamCloser.CloseTrip(finishedTrip.ID)
+	}
+	if uc.publisher != nil {
+		if pubErr := uc.publisher.PublishTripCompleted(ctx, finishedTrip); pubErr != nil && uc.logger != nil {
+			uc.logger.ErrorContext(ctx, "failed to publish trip completed event",
+				"trip_id", finishedTrip.ID.String(),
+				"error", pubErr.Error(),
+			)
+		}
 	}
 
 	return finishedTrip, nil

@@ -23,6 +23,7 @@ func TestCreatePositionSuccess(t *testing.T) {
 	mockTx := NewMocktxManager(ctrl)
 	mockMetrics := NewMockmetrics(ctrl)
 	mockNotifier := NewMockcancellationNotifier(ctrl)
+	mockBroadcaster := NewMockpositionBroadcaster(ctrl)
 
 	tripID := uuid.New()
 	recordedAt := time.Now().UTC().Add(-5 * time.Second)
@@ -52,8 +53,9 @@ func TestCreatePositionSuccess(t *testing.T) {
 
 	mockMetrics.EXPECT().IncPositionsSaved(gomock.Any())
 	mockNotifier.EXPECT().Cancel(tripID)
+	mockBroadcaster.EXPECT().Publish(*expectedResult)
 
-	uc := create.New(mockRepo, mockTx, mockMetrics, mockNotifier)
+	uc := create.New(mockRepo, mockTx, mockMetrics, mockNotifier, mockBroadcaster)
 	res, err := uc.Execute(context.Background(), cmd)
 
 	require.NoError(t, err)
@@ -93,7 +95,7 @@ func TestCreatePositionSuccessNilOptionalDependencies(t *testing.T) {
 		SavePosition(gomock.Any(), tripID, gomock.Any()).
 		Return(expectedResult, nil)
 
-	uc := create.New(mockRepo, mockTx, nil, nil)
+	uc := create.New(mockRepo, mockTx, nil, nil, nil)
 	res, err := uc.Execute(context.Background(), cmd)
 
 	require.NoError(t, err)
@@ -113,7 +115,7 @@ func TestCreatePositionValidationError(t *testing.T) {
 		RecordedAt:  time.Now().UTC(),
 	}
 
-	uc := create.New(mockRepo, mockTx, nil, nil)
+	uc := create.New(mockRepo, mockTx, nil, nil, nil)
 	res, err := uc.Execute(context.Background(), cmd)
 
 	require.Error(t, err)
@@ -142,7 +144,7 @@ func TestCreatePositionTxError(t *testing.T) {
 		Do(gomock.Any(), gomock.Any()).
 		Return(expectedErr)
 
-	uc := create.New(mockRepo, mockTx, nil, nil)
+	uc := create.New(mockRepo, mockTx, nil, nil, nil)
 	res, err := uc.Execute(context.Background(), cmd)
 
 	require.ErrorIs(t, err, expectedErr)
@@ -174,7 +176,7 @@ func TestCreatePositionRepoErrorInsideTx(t *testing.T) {
 		SavePosition(gomock.Any(), tripID, gomock.Any()).
 		Return(nil, expectedErr)
 
-	uc := create.New(mockRepo, mockTx, nil, nil)
+	uc := create.New(mockRepo, mockTx, nil, nil, nil)
 	res, err := uc.Execute(context.Background(), cmd)
 
 	require.ErrorIs(t, err, expectedErr)

@@ -2,6 +2,7 @@ package telemetry_test
 
 import (
 	"context"
+	"log/slog"
 	"testing"
 
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
@@ -19,6 +20,9 @@ func TestTelemetryLoggerTraceFields(t *testing.T) {
 	logger := telemetry.NewLogger("info", "test-service")
 	if logger == nil {
 		t.Fatal("expected logger, got nil")
+	}
+	if slog.Default() != logger {
+		t.Fatal("expected NewLogger to set slog default logger")
 	}
 	logger.InfoContext(ctx, "test event")
 }

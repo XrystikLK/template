@@ -25,4 +25,8 @@ type (
 	cancellationNotifier interface {
 		Cancel(tripID uuid.UUID)
 	}
+
+	positionBroadcaster interface {
+		Publish(pos model.Position)
+	}
 )

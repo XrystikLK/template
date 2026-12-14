@@ -63,5 +63,6 @@ func NewLogger(levelStr, serviceName string) *slog.Logger {
 	if serviceName != "" {
 		logger = logger.With(slog.String("service", serviceName))
 	}
+	slog.SetDefault(logger)
 	return logger
 }
